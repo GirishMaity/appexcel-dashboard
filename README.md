@@ -1,17 +1,254 @@
 # Appexcel Campaign Performance Dashboard
 
-React (Vite) client + Express/Prisma API + Postgres.
+An in-house campaign reporting dashboard for **Appexcel**, built by Conversim / XRC Studios to reduce day-to-day reliance on Swaarm. It brings live API data and uploaded historical reports into one place, with a supervisor view for the Appexcel team and a read-only view for each of their clients.
 
-## First run
+**Status:** Phase 1 in progress (4-week build). See [Roadmap](#roadmap).
 
-1. Start Docker Desktop, then: `npm run db:up`
-2. `npm install`
-3. Edit `server/.env` (copied from `.env.example`): set `JWT_SECRET` and the seed supervisor password.
-4. `npm run db:migrate` (creates tables) then `npm run db:seed` (supervisor + "Manual upload" source)
-5. In two terminals: `npm run dev:server` and `npm run dev:client`, then open http://localhost:5173
+## Contents
 
-## Layout
+- [Features](#features)
+- [Tech stack](#tech-stack)
+- [Getting started](#getting-started)
+- [Project structure](#project-structure)
+- [How the data works](#how-the-data-works)
+- [Roles and access](#roles-and-access)
+- [Uploading reports](#uploading-reports)
+- [API reference](#api-reference)
+- [Roadmap](#roadmap)
+- [Team](#team)
 
-- `server/prisma/schema.prisma` — data model. All metrics land in `DailyStat` (campaign × source × day); CPI/CPA/ROAS are derived from sums at query time.
-- `server/src/middleware/auth.ts` — session cookie, roles, and `visibleCampaignIds()` which scopes every client query.
-- `client/src/pages` — Login, Dashboard, Users (supervisor only).
+## Features
+
+| Area | What it does |
+| --- | --- |
+| **Dashboard** | Totals for spend, revenue, clicks, installs, CPI, CPA and ROAS, plus a day-by-day breakdown. Filter by date range and campaign. |
+| **Manual upload** | Import past reports as CSV, XLSX or JSON. Map the file's columns to the standard fields; mappings can be saved and are re-applied automatically to files with the same columns. |
+| **Admin corrections** | Supervisors can correct any number on any row. Corrections survive later API syncs and re-uploads, can be reverted, and every change is logged with who, when and why. |
+| **Roles** | Supervisors see and manage everything. Client users see only the campaigns assigned to them, read-only. |
+| **User management** | Supervisors create, edit and deactivate client users and assign campaigns to them (API done; UI partly done). |
+
+## Tech stack
+
+- **Client:** React 19, TypeScript, Vite, React Router, SheetJS (CSV/XLSX parsing in the browser)
+- **Server:** Node.js, Express 5, TypeScript, Zod (validation), Prisma ORM
+- **Database:** PostgreSQL 16 (via Docker for local development)
+- **Auth:** email + password (bcrypt), JWT in an HTTP-only session cookie
+
+The repo is an npm workspace with two packages: `client` and `server`.
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 20+ (developed on Node 24)
+- Docker Desktop (for Postgres)
+
+### First run
+
+```powershell
+# 1. Install dependencies for both packages
+npm install
+
+# 2. Create your local env file, then edit it (see below)
+Copy-Item server/.env.example server/.env
+
+# 3. Start Postgres (Docker Desktop must be running)
+npm run db:up
+
+# 4. Create the tables, then the first supervisor account
+npm run db:migrate
+npm run db:seed
+```
+
+Then start the two dev servers, each in its own terminal:
+
+```powershell
+npm run dev:server
+```
+
+```powershell
+npm run dev:client
+```
+
+Open http://localhost:5173 and sign in with the supervisor email and password from `server/.env`.
+
+### Environment variables (`server/.env`)
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres connection string. The default matches `docker-compose.yml`. |
+| `JWT_SECRET` | Secret used to sign session cookies. **Set a long random value.** |
+| `PORT` | API port (default `4000`). |
+| `CLIENT_ORIGIN` | Allowed browser origin for CORS (default `http://localhost:5173`). |
+| `SEED_SUPERVISOR_EMAIL` | Email of the supervisor account created by `db:seed`. |
+| `SEED_SUPERVISOR_PASSWORD` | Its password. Change it from the example value. |
+
+`server/.env` is git-ignored. Never commit real secrets or API keys.
+
+### Scripts (run from the repo root)
+
+| Script | What it does |
+| --- | --- |
+| `npm run db:up` | Start the Postgres container. |
+| `npm run db:migrate` | Apply database migrations (and create new ones after editing the schema). |
+| `npm run db:seed` | Create the supervisor account and the "Manual upload" source. Safe to re-run. |
+| `npm run dev:server` | Run the API on http://localhost:4000 with auto-reload. |
+| `npm run dev:client` | Run the React app on http://localhost:5173. It forwards `/api` requests to the API. |
+| `npm run build` | Production build of both packages. |
+
+## Project structure
+
+```
+appexcel-dashboard/
+├── docker-compose.yml          Local Postgres
+├── client/                     React app
+│   └── src/
+│       ├── App.tsx             Routes and role-based page guards
+│       ├── api.ts              fetch wrapper (sends the session cookie)
+│       ├── auth.tsx            Logged-in user context
+│       ├── parseFile.ts        CSV/XLSX/JSON parsing and column guessing
+│       ├── components/
+│       │   └── RowEditor.tsx   Supervisor panel for correcting a row
+│       └── pages/
+│           ├── Login.tsx
+│           ├── Dashboard.tsx   Totals, filters, daily breakdown
+│           ├── Upload.tsx      Report upload and column mapping (supervisor)
+│           └── Users.tsx       User list (supervisor)
+└── server/
+    ├── prisma/
+    │   ├── schema.prisma       Data model
+    │   ├── migrations/         SQL migrations (incl. the EffectiveStat view)
+    │   └── seed.ts
+    └── src/
+        ├── index.ts            Express app and route mounting
+        ├── middleware/auth.ts  Sessions, roles, campaign scoping
+        ├── lib/importRows.ts   Row mapping, date/number parsing
+        └── routes/             auth, users, admin, stats, uploads, overrides
+```
+
+## How the data works
+
+### One table for all numbers
+
+Every source — API syncs and uploaded files alike — lands in **`DailyStat`**: one row per **day × campaign × source**, holding clicks, installs, actions, spend and revenue.
+
+**CPI, CPA and ROAS are never stored.** They are calculated from summed totals at query time (`CPI = spend ÷ installs`, `CPA = spend ÷ actions`, `ROAS = revenue ÷ spend`). Averaging per-day ratios gives wrong answers, so don't add stored ratio columns.
+
+### Fetched values vs. admin corrections
+
+```
+API sync / upload ──writes──▶ DailyStat        (fetched values)
+Supervisor edit   ──writes──▶ StatOverride     (corrections)
+                              StatEditLog      (history of every edit and revert)
+
+Dashboards        ──read────▶ EffectiveStat view = correction if present, else fetched
+```
+
+- Imports and syncs **only** write `DailyStat`, so they never overwrite a correction.
+- **All dashboard reads must go through the `EffectiveStat` view** (defined in the `stat_overrides` migration). Reading `DailyStat` directly would show clients uncorrected numbers.
+- Reverting a correction deletes the `StatOverride` row; the fetched value shows again. Both the edit and the revert are kept in `StatEditLog`.
+
+### Other tables
+
+| Table | Purpose |
+| --- | --- |
+| `Client` | An Appexcel customer. |
+| `User` | Supervisor or client user. Client users belong to one client. |
+| `Campaign` | Belongs to one client. Created automatically by name on import. |
+| `CampaignAssignment` | Which campaigns a client user may see. |
+| `Source` | Ad network, tracker or "Manual upload". |
+| `ColumnMapping` | Saved upload mappings (standard field → file column). |
+| `Upload` / `SyncRun` | Audit records for each file import and API sync. |
+
+## Roles and access
+
+| | Supervisor (Appexcel) | Client user |
+| --- | --- | --- |
+| See data | All clients and campaigns | Only assigned campaigns |
+| Upload reports | Yes | No |
+| Correct numbers | Yes | No — sees the corrected values only, with no edit markers or history |
+| Manage users | Yes | No |
+
+Access is enforced on the server. `visibleCampaignIds()` in `server/src/middleware/auth.ts` decides which campaigns a user may read, and every data query is filtered through it. Hiding things in the UI is not relied on. Deactivated users are locked out on their next request.
+
+## Uploading reports
+
+1. Go to **Upload** (supervisor only).
+2. Choose the client (or add a new one) and a fallback source for files without a network column.
+3. Choose a CSV, XLSX or JSON file. The page guesses which column is which, or applies a saved mapping whose columns all exist in the file.
+4. Check the mapping and preview, optionally save the mapping, then **Import**.
+
+**Rules applied on import**
+
+- **Date** and **campaign** columns are required; every metric column is optional.
+- Dates: `YYYY-MM-DD`, day-first `DD/MM/YYYY` or `DD-MM-YYYY`, and Excel date cells.
+- Numbers may include currency symbols and prefixes (`₹1,234.50`, `Rs. 500`, `INR 12`).
+- Rows for the same day, campaign and source (for example, split by country) are summed.
+- Re-importing a day replaces its numbers, but only the metrics the file has columns for. Admin corrections are untouched.
+- Invalid rows are skipped and listed with their row number in the file.
+- JSON files must contain an array of objects, either at the top level or nested anywhere inside.
+
+## API reference
+
+All routes are under `/api` and use the session cookie set by login. **S** = supervisor only.
+
+| Method & path | Description |
+| --- | --- |
+| `POST /auth/login` | Sign in with `{ email, password }`; sets the session cookie. |
+| `POST /auth/logout` | Sign out. |
+| `GET /auth/me` | Current user. |
+| `GET /stats/summary?from&to[&campaignId][&sourceId]` | Totals and derived CPI/CPA/ROAS. |
+| `GET /stats/rows?from&to[&campaignId][&sourceId][&limit][&offset]` | Daily rows. Supervisors also get fetched values and which fields are corrected. |
+| `GET /stats/campaigns` | Campaigns visible to the current user. |
+| `GET /users` **S** | List users. |
+| `POST /users` **S** | Create a client user with assigned campaigns. |
+| `PATCH /users/:id` **S** | Rename, (de)activate, reset password, or reassign campaigns. |
+| `GET/POST /admin/clients` **S** | List or create clients. |
+| `GET /admin/sources` **S** | List sources. |
+| `GET /admin/campaigns[?clientId]` **S** | List campaigns. |
+| `GET /uploads` **S** | Recent uploads. |
+| `GET /uploads/mappings` **S** | Saved column mappings. |
+| `POST /uploads/import` **S** | Import parsed rows with a mapping. |
+| `PUT /overrides/:rowId/:field` **S** | Correct a metric: `{ value, note? }`. |
+| `DELETE /overrides/:rowId/:field` **S** | Revert to the fetched value: `{ note? }`. |
+| `GET /overrides/:rowId/history` **S** | Edit history for a row. |
+
+## Roadmap
+
+**Done**
+
+- [x] Project setup, data model, local database
+- [x] Login with supervisor and client roles; server-side campaign scoping
+- [x] Dashboard totals, filters and daily breakdown
+- [x] Manual upload (CSV, XLSX, JSON) with column mapping and saved mappings
+- [x] Admin corrections with revert and edit history
+
+**Phase 1 — still to do**
+
+- [ ] API integrations: AppsFlyer first, plus the networks agreed for Phase 1 (candidates: AppLovin, Moloco, The Trade Desk, DV360, Amazon DSP, Swaarm). Syncs will write `DailyStat` and record a `SyncRun`.
+- [ ] Scheduled sync job
+- [ ] Users page: create-user form and campaign assignment UI
+- [ ] Clients management page
+- [ ] Source filter and per-campaign table/charts on the dashboard
+- [ ] Visual design pass (supervisor and client views)
+- [ ] Automated tests
+- [ ] Production deployment, user documentation and handover
+
+**Waiting on Appexcel**
+
+- Sample reports from the current setup
+- API access and documentation for each source, and the final Phase 1 source list
+- Extra breakdowns needed (country, app, platform, publisher, …)
+- Metric definitions and attribution rules (e.g. which source wins for installs vs. spend)
+- Whether clients should see that a number was corrected
+
+**Phase 2 (later):** creative preview module — upload images and view creatives alongside campaign performance.
+
+## Team
+
+| Role | Name |
+| --- | --- |
+| Engineering Lead | Surender Kumar |
+| Senior Developer (backend, data pipeline, APIs, access control, deployment) | Girish Maity |
+| Junior Developer (dashboard UI, upload module, testing) | Bhaumik Tanwar |
+| Design / UX | Muskan |
