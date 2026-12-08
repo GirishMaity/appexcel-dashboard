@@ -1,0 +1,22 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import { authRouter } from "./routes/auth.js";
+import { usersRouter } from "./routes/users.js";
+import { statsRouter } from "./routes/stats.js";
+
+if (!process.env.JWT_SECRET) throw new Error("JWT_SECRET is not set");
+
+const app = express();
+app.use(cors({ origin: process.env.CLIENT_ORIGIN, credentials: true }));
+app.use(express.json());
+app.use(cookieParser());
+
+app.get("/api/health", (_req, res) => res.json({ ok: true }));
+app.use("/api/auth", authRouter);
+app.use("/api/users", usersRouter);
+app.use("/api/stats", statsRouter);
+
+const port = Number(process.env.PORT ?? 4000);
+app.listen(port, () => console.log(`API listening on http://localhost:${port}`));
