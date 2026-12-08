@@ -7,6 +7,7 @@ import { usersRouter } from "./routes/users.js";
 import { statsRouter } from "./routes/stats.js";
 import { adminRouter } from "./routes/admin.js";
 import { uploadsRouter } from "./routes/uploads.js";
+import { overridesRouter } from "./routes/overrides.js";
 
 if (!process.env.JWT_SECRET) throw new Error("JWT_SECRET is not set");
 
@@ -21,6 +22,7 @@ app.use("/api/users", usersRouter);
 app.use("/api/stats", statsRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/uploads", uploadsRouter);
+app.use("/api/overrides", overridesRouter);
 
 const port = Number(process.env.PORT ?? 4000);
 app.listen(port, () => console.log(`API listening on http://localhost:${port}`));

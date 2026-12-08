@@ -12,6 +12,14 @@ enum Role {
   CLIENT
 }
 
+enum StatField {
+  clicks
+  installs
+  actions
+  spend
+  revenue
+}
+
 enum SourceKind {
   API
   UPLOAD
@@ -38,6 +46,8 @@ model User {
   client       Client?              @relation(fields: [clientId], references: [id])
   /// Campaigns a client user may see (assigned by a supervisor).
   campaigns    CampaignAssignment[]
+  overrides    StatOverride[]
+  editLog      StatEditLog[]
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
 }
@@ -96,6 +106,8 @@ model DailyStat {
   upload     Upload?       @relation(fields: [uploadId], references: [id], onDelete: SetNull)
   syncRunId  String?
   syncRun    SyncRun?      @relation(fields: [syncRunId], references: [id], onDelete: SetNull)
+  overrides  StatOverride[]
+  editLog    StatEditLog[]
   updatedAt  DateTime      @updatedAt
 
   @@unique([date, campaignId, sourceId])
@@ -133,4 +145,38 @@ model SyncRun {
   ok         Boolean?
   error      String?
   stats      DailyStat[]
+}
+
+/// An admin's correction to one metric of one DailyStat row.
+/// Imports and API syncs only write DailyStat, so these survive re-syncs.
+/// Dashboards read the "EffectiveStat" view (see migrations), which applies them.
+model StatOverride {
+  dailyStatId String
+  dailyStat   DailyStat @relation(fields: [dailyStatId], references: [id], onDelete: Cascade)
+  field       StatField
+  value       Decimal   @db.Decimal(14, 4)
+  note        String?
+  updatedById String
+  updatedBy   User      @relation(fields: [updatedById], references: [id])
+  updatedAt   DateTime  @updatedAt
+
+  @@id([dailyStatId, field])
+}
+
+/// Append-only history of every edit and revert.
+model StatEditLog {
+  id          String    @id @default(cuid())
+  dailyStatId String
+  dailyStat   DailyStat @relation(fields: [dailyStatId], references: [id], onDelete: Cascade)
+  field       StatField
+  /// Effective value before the change.
+  oldValue    Decimal?  @db.Decimal(14, 4)
+  /// New override value; null means the override was removed (reverted to fetched).
+  newValue    Decimal?  @db.Decimal(14, 4)
+  note        String?
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  createdAt   DateTime  @default(now())
+
+  @@index([dailyStatId, createdAt])
 }
