@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './auth'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Users from './pages/Users'
+import Upload from './pages/Upload'
 
 function Protected({ children, supervisorOnly }: { children: ReactNode; supervisorOnly?: boolean }) {
   const { me, loading } = useAuth()
@@ -20,6 +21,7 @@ function Shell({ children }: { children: ReactNode }) {
       <header>
         <nav>
           <Link to="/">Dashboard</Link>
+          {me?.role === 'SUPERVISOR' && <Link to="/upload">Upload</Link>}
           {me?.role === 'SUPERVISOR' && <Link to="/users">Users</Link>}
         </nav>
         <span>{me?.name} · <button onClick={logout}>Sign out</button></span>
@@ -37,6 +39,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/" element={<Protected><Shell><Dashboard /></Shell></Protected>} />
           <Route path="/users" element={<Protected supervisorOnly><Shell><Users /></Shell></Protected>} />
+          <Route path="/upload" element={<Protected supervisorOnly><Shell><Upload /></Shell></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

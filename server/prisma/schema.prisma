@@ -106,7 +106,7 @@ model DailyStat {
 model ColumnMapping {
   id        String   @id @default(cuid())
   name      String   @unique
-  /// e.g. { "Day": "date", "Campaign Name": "campaign", "Cost": "spend" }
+  /// Standard field -> report column, e.g. { "date": "Day", "campaign": "Campaign Name", "spend": "Cost" }
   mapping   Json
   createdAt DateTime @default(now())
   uploads   Upload[]

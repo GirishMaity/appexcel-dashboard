@@ -16,3 +16,13 @@ input, select { padding: 8px; border: 1px solid #ccd; border-radius: 4px; font: 
 .tile strong { font-size: 22px; font-variant-numeric: tabular-nums; }
 table { width: 100%; border-collapse: collapse; background: #fff; }
 th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #eceef2; }
+.upload .filters { flex-wrap: wrap; align-items: end; }
+.inline { display: flex; gap: 6px; }
+.mapping { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.mapping label { display: grid; gap: 4px; font-size: 13px; }
+h3 small { font-weight: normal; color: #5b6475; font-size: 13px; margin-left: 8px; }
+.scroll { overflow-x: auto; margin-bottom: 16px; }
+.primary { background: #2b4c9b; color: #fff; border: 0; padding: 9px 18px; border-radius: 4px; }
+.primary:disabled { opacity: .5; cursor: default; }
+.hint { color: #5b6475; font-size: 13px; }
+.result { background: #fff; padding: 16px; border-radius: 8px; margin-top: 16px; }
