@@ -51,9 +51,14 @@ export function countEvents(rows: RawEvent[]) {
  * replaces installs only and an events report replaces events only, so the two
  * reports can be imported in either order and re-imported safely.
  */
-export async function storeEvents(campaignId: string, counts: EventCount[], from: string, to: string) {
-  const hasInstalls = counts.some((c) => c.eventName === INSTALL);
-  const hasEvents = counts.some((c) => c.eventName !== INSTALL);
+export async function storeEvents(
+  campaignId: string, counts: EventCount[], from: string, to: string,
+  /** Which kinds this data replaces. Defaults to the kinds present; API pulls pass it so an empty day clears. */
+  replace?: { installs: boolean; events: boolean },
+) {
+  const hasInstalls = replace?.installs ?? counts.some((c) => c.eventName === INSTALL);
+  const hasEvents = replace?.events ?? counts.some((c) => c.eventName !== INSTALL);
+  if (!hasInstalls && !hasEvents) return { publishers: 0 };
 
   const sourceIds = new Map<string, string>();
   for (const name of new Set(counts.map((c) => c.mediaSource))) {

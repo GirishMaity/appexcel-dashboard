@@ -24,7 +24,7 @@ function Shell({ children }: { children: ReactNode }) {
         <nav>
           <Link to="/">Dashboard</Link>
           {me?.role === 'SUPERVISOR' && <Link to="/offers">Offers</Link>}
-          {me?.role === 'SUPERVISOR' && <Link to="/appsflyer">AppsFlyer import</Link>}
+          {me?.role === 'SUPERVISOR' && <Link to="/appsflyer">AppsFlyer</Link>}
           {me?.role === 'SUPERVISOR' && <Link to="/upload">Upload</Link>}
           {me?.role === 'SUPERVISOR' && <Link to="/users">Users</Link>}
         </nav>

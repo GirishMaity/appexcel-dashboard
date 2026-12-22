@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { readAppsflyerFile, type AppsflyerFile } from '../appsflyerFile'
 import type { Offer } from './Offers'
+import AppsflyerSync from '../components/AppsflyerSync'
 
 interface Picked { file: File; data?: AppsflyerFile; error?: string; result?: Result; importError?: string }
 interface Result { rows: number; skipped: number; from: string; to: string; publishers: number; events: Record<string, number> }
@@ -59,10 +60,7 @@ export default function AppsflyerImport() {
 
   return (
     <section className="upload">
-      <h2>Import AppsFlyer reports</h2>
-      <p className="hint">Raw installs and in-app events reports (CSV) from AppsFlyer. Only event time, event name, media source,
-        site ID and app ID are read; device data such as IPs and customer IDs stays on this computer. Re-importing a date range
-        replaces it, so overlapping files are safe.</p>
+      <h2>AppsFlyer data</h2>
       <div className="filters">
         <label>Offer
           <select value={offerId} onChange={(e) => setOfferId(e.target.value)}>
@@ -70,12 +68,21 @@ export default function AppsflyerImport() {
             {offers.map((o) => <option key={o.id} value={o.id}>{o.client.name} — {o.name}{o.afAppId ? ` (${o.afAppId})` : ''}</option>)}
           </select>
         </label>
+      </div>
+      <p className="hint">No offer yet? <Link to="/offers">Add one on the Offers page</Link>, including its payout event and rates.</p>
+
+      <AppsflyerSync offerId={offerId} hasAppId={!!offer?.afAppId} onSynced={() => {}} />
+
+      <h3>Or upload report files</h3>
+      <p className="hint">Raw installs and in-app events reports (CSV) from AppsFlyer. Only event time, event name, media source,
+        site ID and app ID are read; device data such as IPs and customer IDs stays on this computer. Re-importing a date range
+        replaces it, so overlapping files are safe.</p>
+      <div className="filters">
         <label>Reports (CSV, several allowed)
           <input type="file" accept=".csv" multiple onChange={(e) => onFiles(e.target.files)} />
         </label>
         <button className="primary" disabled={!ready || busy || reading} onClick={runImport}>{busy ? 'Importing…' : 'Import'}</button>
       </div>
-      <p className="hint">No offer yet? <Link to="/offers">Add one on the Offers page</Link>, including its payout event and rates.</p>
       {reading && <p className="hint">Reading files…</p>}
 
       {picked.length > 0 && (

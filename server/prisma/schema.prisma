@@ -79,6 +79,10 @@ model Campaign {
   revenueRate Decimal              @default(0) @db.Decimal(12, 4)
   /// What Appexcel pays publishers per conversion -> spend.
   costRate    Decimal              @default(0) @db.Decimal(12, 4)
+  /// The app's timezone exactly as in AppsFlyer app settings (IANA, e.g. Asia/Kuala_Lumpur).
+  /// Pull API data is in UTC when this is empty.
+  afTimezone  String?
+  syncRuns    SyncRun[]
   stats       DailyStat[]
   events      EventStat[]
   assignments CampaignAssignment[]
@@ -166,15 +170,28 @@ model Upload {
   stats       DailyStat[]
 }
 
+/// One API pull: for AppsFlyer, one report (installs or events) for one offer and date range.
 model SyncRun {
   id         String      @id @default(cuid())
-  sourceId   String
-  source     Source      @relation(fields: [sourceId], references: [id])
+  /// Set for ad-network syncs (future); AppsFlyer runs use campaignId.
+  sourceId   String?
+  source     Source?     @relation(fields: [sourceId], references: [id])
+  campaignId String?
+  campaign   Campaign?   @relation(fields: [campaignId], references: [id])
+  /// "installs" or "events".
+  report     String?
+  from       DateTime?   @db.Date
+  to         DateTime?   @db.Date
+  /// "schedule" or "manual".
+  trigger    String      @default("manual")
+  rows       Int?
   startedAt  DateTime    @default(now())
   finishedAt DateTime?
   ok         Boolean?
   error      String?
   stats      DailyStat[]
+
+  @@index([campaignId, startedAt])
 }
 
 /// An admin's correction to one metric of one DailyStat row.

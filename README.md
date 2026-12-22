@@ -82,6 +82,10 @@ Open http://localhost:5173 and sign in with the supervisor email and password fr
 | `CLIENT_ORIGIN` | Allowed browser origin for CORS (default `http://localhost:5173`). |
 | `SEED_SUPERVISOR_EMAIL` | Email of the supervisor account created by `db:seed`. |
 | `SEED_SUPERVISOR_PASSWORD` | Its password. Change it from the example value. |
+| `APPSFLYER_API_TOKEN` | AppsFlyer API V2 token for the Pull API. Without it the daily sync is off. |
+| `APPSFLYER_SYNC_HOUR_UTC` | Daily sync runs after this UTC hour (default `1`). |
+| `APPSFLYER_SYNC_DAYS` | How many complete days each daily sync re-pulls (default `7`, max `90`). |
+| `APPSFLYER_SYNC` | Set to `off` to disable the daily sync (manual sync still works). |
 
 `server/.env` is git-ignored. Never commit real secrets or API keys.
 
@@ -171,7 +175,7 @@ Naming: in the database an advertiser is a `Client`, an offer is a `Campaign` an
 | `CampaignAssignment` | Which campaigns a client user may see. |
 | `Source` | Ad network, tracker or "Manual upload". |
 | `ColumnMapping` | Saved upload mappings (standard field → file column). |
-| `Upload` / `SyncRun` | Audit records for each file import and API sync. |
+| `Upload` / `SyncRun` | Audit records for each file import and API pull (for AppsFlyer: offer, report, date range, rows, error). |
 
 ## Roles and access
 
@@ -201,11 +205,22 @@ Access is enforced on the server. `visibleCampaignIds()` in `server/src/middlewa
 - Invalid rows are skipped and listed with their row number in the file.
 - JSON files must contain an array of objects, either at the top level or nested anywhere inside.
 
-## Importing AppsFlyer reports
+## AppsFlyer data
 
-1. On **Offers**, add the offer (advertiser, name, payout event, earn and pay rate per conversion). The AppsFlyer app ID is filled in on the first import if left blank.
-2. On **AppsFlyer import**, choose the offer and one or more raw reports (installs and/or in-app events CSVs).
-3. **Import.** Each file replaces the offer's counts for its date range (installs files replace installs, events files replace events), so overlapping and repeated files are safe. A file for a different app than the offer's is refused.
+Both ways in use the same counting code and replace the offer's counts for the date range, so they can be mixed and repeated safely.
+
+**Set up an offer** on **Offers**: advertiser, name, AppsFlyer app ID, **app timezone exactly as in AppsFlyer's app settings** (otherwise the API returns UTC days), payout event, and earn and pay rate per conversion.
+
+**Pull API (automatic).** With `APPSFLYER_API_TOKEN` set, every offer with an app ID is synced once a day after `APPSFLYER_SYNC_HOUR_UTC`, re-pulling the last `APPSFLYER_SYNC_DAYS` complete days so late events are picked up. On **AppsFlyer**, **Sync now** pulls any range within the last 90 days and the page lists recent runs. Code: `server/src/lib/appsflyerSync.ts`.
+
+- AppsFlyer quotas: 24 installs and 12 in-app events pulls per app per UTC day. The server refuses a pull once an app's quota is used. The daily sync uses one of each.
+- Each pull asks for up to 1,000,000 rows; a response that hits the limit fails with a message to sync a shorter range.
+- Only event time, event name, media source, site ID and app ID are read from the response; the rest is discarded.
+- One offer per app for now: two offers with the same app ID would each get all of its events.
+
+**CSV upload.** On **AppsFlyer**, choose the offer and one or more raw installs / in-app events CSVs exported from AppsFlyer, then **Import**. The browser keeps only the five columns above before uploading. A file for a different app than the offer's is refused.
+
+**Which events count.** Events are counted by event date, including events from users who installed earlier. AppsFlyer's UI export used for the November sample only had events from users who installed in the same range, so it shows fewer events (48,001 vs 52,469 from the API for November). Waiting on Appexcel to confirm which they want.
 
 ## API reference
 
@@ -229,6 +244,9 @@ All routes are under `/api` and use the session cookie set by login. **S** = sup
 | `PATCH /admin/campaigns/:id` **S** | Edit an offer; rate or payout-event changes rebuild its numbers. |
 | `GET /admin/campaigns/:id/events` **S** | Event names seen for an offer. |
 | `POST /appsflyer/import` **S** | Import AppsFlyer rows `{ fileName, campaignId, rows: [{ t, e, m, s, a }] }`. |
+| `POST /appsflyer/sync` **S** | Pull from the AppsFlyer API now: `{ campaignId, from, to, reports? }`. |
+| `GET /appsflyer/runs[?campaignId]` **S** | Recent AppsFlyer pulls. |
+| `GET /appsflyer/status` **S** | Whether the token is set (never its value) and the schedule. |
 | `GET /stats/events?from&to[&campaignId][&sourceId]` | Event counts (funnel), scoped like the other stats. |
 | `GET /uploads` **S** | Recent uploads. |
 | `GET /uploads/mappings` **S** | Saved column mappings. |
@@ -249,7 +267,8 @@ All routes are under `/api` and use the session cookie set by login. **S** = sup
 
 **Phase 1 — still to do**
 
-- [ ] API integrations: AppsFlyer first, plus the networks agreed for Phase 1 (candidates: AppLovin, Moloco, The Trade Desk, DV360, Amazon DSP, Swaarm). Syncs will write `DailyStat` and record a `SyncRun`.
+- [x] AppsFlyer Pull API: daily sync of installs and in-app events, manual sync, run history.
+- [ ] API integrations: AppsFlyer fraud reports (needs Protect360), plus the networks agreed for Phase 1 (candidates: AppLovin, Moloco, The Trade Desk, DV360, Amazon DSP, Swaarm). Syncs will write `DailyStat` and record a `SyncRun`.
 - [ ] Scheduled sync job
 - [ ] Users page: create-user form and campaign assignment UI
 - [ ] Clients management page

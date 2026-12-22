@@ -25,7 +25,7 @@ adminRouter.get("/sources", async (_req, res) => {
 });
 
 const offerSelect = {
-  id: true, name: true, clientId: true, afAppId: true, payoutEvent: true, revenueRate: true, costRate: true,
+  id: true, name: true, clientId: true, afAppId: true, afTimezone: true, payoutEvent: true, revenueRate: true, costRate: true,
   client: { select: { name: true } },
 } as const;
 
@@ -44,13 +44,16 @@ adminRouter.get("/campaigns", async (req, res) => {
 const offerFields = z.object({
   name: z.string().trim().min(1),
   afAppId: z.string().trim().nullable().transform((v) => v || null),
+  afTimezone: z.string().trim().nullable().transform((v) => v || null)
+    .refine((v) => { if (!v) return true; try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } },
+      "Use a timezone name like Asia/Kuala_Lumpur"),
   payoutEvent: z.string().trim().min(1),
   revenueRate: z.coerce.number().min(0),
   costRate: z.coerce.number().min(0),
 });
 
 adminRouter.post("/campaigns", async (req, res) => {
-  const parsed = offerFields.partial({ afAppId: true, payoutEvent: true, revenueRate: true, costRate: true })
+  const parsed = offerFields.partial({ afAppId: true, afTimezone: true, payoutEvent: true, revenueRate: true, costRate: true })
     .extend({ clientId: z.string().min(1) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
   const exists = await prisma.campaign.findUnique({ where: { clientId_name: { clientId: parsed.data.clientId, name: parsed.data.name } } });

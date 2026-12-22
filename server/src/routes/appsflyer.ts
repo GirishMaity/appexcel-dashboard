@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { requireAuth, requireSupervisor } from "../middleware/auth.js";
 import { countEvents, recomputeDaily, storeEvents } from "../lib/appsflyer.js";
+import { SyncError, syncOffer, tokenConfigured } from "../lib/appsflyerSync.js";
 
 /** Import of AppsFlyer raw installs / in-app events reports into an offer. */
 export const appsflyerRouter = Router();
@@ -44,4 +45,45 @@ appsflyerRouter.post("/import", async (req, res) => {
   const events: Record<string, number> = {};
   for (const c of counts) events[c.eventName] = (events[c.eventName] ?? 0) + c.count;
   res.status(201).json({ rows: rows.length - skipped, skipped, from, to, appId: appId ?? null, publishers, events });
+});
+
+/** Whether the API token is set (never its value) and the schedule settings. */
+appsflyerRouter.get("/status", (_req, res) => {
+  res.json({
+    tokenConfigured: tokenConfigured(),
+    schedule: process.env.APPSFLYER_SYNC === "off" ? null
+      : { hourUtc: Number(process.env.APPSFLYER_SYNC_HOUR_UTC ?? 1), days: Number(process.env.APPSFLYER_SYNC_DAYS ?? 7) },
+  });
+});
+
+appsflyerRouter.get("/runs", async (req, res) => {
+  const campaignId = typeof req.query.campaignId === "string" ? req.query.campaignId : undefined;
+  const runs = await prisma.syncRun.findMany({
+    where: { campaignId: campaignId ?? { not: null } },
+    orderBy: { startedAt: "desc" },
+    take: 30,
+    include: { campaign: { select: { name: true } } },
+  });
+  res.json(runs.map((r) => ({
+    id: r.id, offer: r.campaign?.name, report: r.report, trigger: r.trigger, ok: r.ok, rows: r.rows, error: r.error,
+    from: r.from?.toISOString().slice(0, 10), to: r.to?.toISOString().slice(0, 10), startedAt: r.startedAt, finishedAt: r.finishedAt,
+  })));
+});
+
+/** Pull installs and/or events for an offer and date range now. */
+appsflyerRouter.post("/sync", async (req, res) => {
+  const parsed = z.object({
+    campaignId: z.string().min(1),
+    from: z.string().date(),
+    to: z.string().date(),
+    reports: z.array(z.enum(["installs", "events"])).min(1).default(["installs", "events"]),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "campaignId, from and to (yyyy-mm-dd) are required" });
+  const { campaignId, from, to, reports } = parsed.data;
+  try {
+    res.json(await syncOffer(campaignId, from, to, "manual", reports));
+  } catch (e) {
+    if (e instanceof SyncError) return res.status(422).json({ error: e.message });
+    throw e;
+  }
 });

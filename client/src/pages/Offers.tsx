@@ -4,12 +4,13 @@ import { api } from '../api'
 interface Option { id: string; name: string }
 export interface Offer {
   id: string; name: string; clientId: string; client: { name: string }
-  afAppId: string | null; payoutEvent: string; revenueRate: string; costRate: string
+  afAppId: string | null; afTimezone: string | null; payoutEvent: string; revenueRate: string; costRate: string
 }
-type Draft = Pick<Offer, 'name' | 'afAppId' | 'payoutEvent' | 'revenueRate' | 'costRate'>
+type Draft = Pick<Offer, 'name' | 'afAppId' | 'afTimezone' | 'payoutEvent' | 'revenueRate' | 'costRate'>
 
-const blank: Draft = { name: '', afAppId: '', payoutEvent: 'install', revenueRate: '0', costRate: '0' }
-const draftOf = (o: Offer): Draft => ({ name: o.name, afAppId: o.afAppId ?? '', payoutEvent: o.payoutEvent, revenueRate: String(Number(o.revenueRate)), costRate: String(Number(o.costRate)) })
+const TIMEZONES: string[] = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
+const blank: Draft = { name: '', afAppId: '', afTimezone: '', payoutEvent: 'install', revenueRate: '0', costRate: '0' }
+const draftOf = (o: Offer): Draft => ({ name: o.name, afAppId: o.afAppId ?? '', afTimezone: o.afTimezone ?? '', payoutEvent: o.payoutEvent, revenueRate: String(Number(o.revenueRate)), costRate: String(Number(o.costRate)) })
 const same = (a: Draft, b: Draft) => (Object.keys(a) as (keyof Draft)[]).every((k) => String(a[k] ?? '') === String(b[k] ?? ''))
 
 /**
@@ -42,13 +43,13 @@ export default function Offers() {
 
   const save = (o: Offer) => run(async () => {
     const d = drafts[o.id]
-    const updated = await api<Offer>(`/admin/campaigns/${o.id}`, { method: 'PATCH', body: JSON.stringify({ ...d, afAppId: d.afAppId || null }) })
+    const updated = await api<Offer>(`/admin/campaigns/${o.id}`, { method: 'PATCH', body: JSON.stringify({ ...d, afAppId: d.afAppId || null, afTimezone: d.afTimezone || null }) })
     setOffers((os) => os.map((x) => (x.id === o.id ? updated : x)))
     setDrafts((ds) => ({ ...ds, [o.id]: draftOf(updated) }))
   }, `Saved ${o.name}. Revenue and spend were recalculated.`)
 
   const create = () => run(async () => {
-    await api('/admin/campaigns', { method: 'POST', body: JSON.stringify({ ...newOffer, afAppId: newOffer.afAppId || null }) })
+    await api('/admin/campaigns', { method: 'POST', body: JSON.stringify({ ...newOffer, afAppId: newOffer.afAppId || null, afTimezone: newOffer.afTimezone || null }) })
     setNewOffer({ ...blank, clientId: newOffer.clientId })
     await load()
   }, 'Offer added.')
@@ -67,13 +68,13 @@ export default function Offers() {
     <section className="upload">
       <h2>Offers</h2>
       <p className="hint">Revenue = conversions × earn rate; spend = conversions × pay rate. A conversion is the offer's payout event
-        ("install" for CPI). Changing these recalculates every day already imported. Admin overrides on the dashboard still win.</p>
+        ("install" for CPI). Set the app timezone exactly as in AppsFlyer's app settings, or API data arrives in UTC. Changing these recalculates every day already imported. Admin overrides on the dashboard still win.</p>
       {error && <p className="error">{error}</p>}
       {saved && <p className="hint">{saved}</p>}
 
       <div className="scroll">
         <table className="offers">
-          <thead><tr><th>Advertiser</th><th>Offer</th><th>AppsFlyer app ID</th><th>Payout event</th><th>Earn / conv.</th><th>Pay / conv.</th><th /></tr></thead>
+          <thead><tr><th>Advertiser</th><th>Offer</th><th>AppsFlyer app ID</th><th>App timezone</th><th>Payout event</th><th>Earn / conv.</th><th>Pay / conv.</th><th /></tr></thead>
           <tbody>
             {offers.map((o) => {
               const d = drafts[o.id]
@@ -84,6 +85,7 @@ export default function Offers() {
                   <td>{o.client.name}</td>
                   <td>{field(d, set, 'name')}</td>
                   <td>{field(d, set, 'afAppId', { placeholder: 'id6480042570' })}</td>
+                  <td>{field(d, set, 'afTimezone', { placeholder: 'UTC', list: 'timezones' })}</td>
                   <td>
                     {field(d, set, 'payoutEvent', { list: `ev-${o.id}` })}
                     <datalist id={`ev-${o.id}`}>{(events[o.id] ?? []).map((e) => <option key={e} value={e} />)}</datalist>
@@ -94,11 +96,12 @@ export default function Offers() {
                 </tr>
               )
             })}
-            {offers.length === 0 && <tr><td colSpan={7} className="hint">No offers yet.</td></tr>}
+            {offers.length === 0 && <tr><td colSpan={8} className="hint">No offers yet.</td></tr>}
           </tbody>
         </table>
       </div>
 
+      <datalist id="timezones">{TIMEZONES.map((t) => <option key={t} value={t} />)}</datalist>
       <h3>Add an offer</h3>
       <div className="filters">
         <label>Advertiser
@@ -113,6 +116,7 @@ export default function Offers() {
         </label>
         <label>Offer name{field(newOffer, (d) => setNewOffer({ ...newOffer, ...d }), 'name', { placeholder: 'Rytbank_IOS_CPI' })}</label>
         <label>AppsFlyer app ID{field(newOffer, (d) => setNewOffer({ ...newOffer, ...d }), 'afAppId', { placeholder: 'optional, set on first import' })}</label>
+        <label>App timezone{field(newOffer, (d) => setNewOffer({ ...newOffer, ...d }), 'afTimezone', { placeholder: 'as in AppsFlyer, e.g. Asia/Kuala_Lumpur', list: 'timezones' })}</label>
         <label>Payout event{field(newOffer, (d) => setNewOffer({ ...newOffer, ...d }), 'payoutEvent')}</label>
         <label>Earn / conv.{field(newOffer, (d) => setNewOffer({ ...newOffer, ...d }), 'revenueRate', { type: 'number', min: 0, step: '0.01', className: 'rate' })}</label>
         <label>Pay / conv.{field(newOffer, (d) => setNewOffer({ ...newOffer, ...d }), 'costRate', { type: 'number', min: 0, step: '0.01', className: 'rate' })}</label>
