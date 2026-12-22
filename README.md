@@ -21,7 +21,11 @@ An in-house campaign reporting dashboard for **Appexcel**, built by Conversim / 
 
 | Area | What it does |
 | --- | --- |
-| **Dashboard** | Totals for spend, revenue, clicks, installs, CPI, CPA and ROAS, plus a day-by-day breakdown. Filter by date range and campaign. |
+| **Overview** | Swaarm-style home: yesterday, last 7 days and month to date, each with change vs the previous period; a daily / weekly / monthly trend for any metric; top offers and publishers. |
+| **Reports** | Custom report: break down by day, week or month plus advertiser, offer and publisher; pick metrics; sort, total, export CSV, save setups per user. |
+| **Publishers** | Publisher performance with a drill-down to sub-publishers (AppsFlyer site IDs). |
+| **Funnel** | Installs and every in-app event for an offer, as a share of installs. |
+| **Daily data** | Day × offer × publisher rows; supervisors click a row to correct it. |
 | **Manual upload** | Import past reports as CSV, XLSX or JSON. Map the file's columns to the standard fields; mappings can be saved and are re-applied automatically to files with the same columns. |
 | **Admin corrections** | Supervisors can correct any number on any row. Corrections survive later API syncs and re-uploads, can be reverted, and every change is logged with who, when and why. |
 | **Roles** | Supervisors see and manage everything. Client users see only the campaigns assigned to them, read-only. |
@@ -181,7 +185,8 @@ Naming: in the database an advertiser is a `Client`, an offer is a `Campaign` an
 
 | | Supervisor (Appexcel) | Client user |
 | --- | --- | --- |
-| See data | All clients and campaigns | Only assigned campaigns |
+| See data | All advertisers and offers | Only assigned offers |
+| Money shown | Revenue, cost (publisher payouts), profit, margin | Only their **spend** (= Appexcel's revenue). Cost, profit and margin are never sent to client users. |
 | Upload reports | Yes | No |
 | Correct numbers | Yes | No — sees the corrected values only, with no edit markers or history |
 | Manage users | Yes | No |
@@ -231,9 +236,13 @@ All routes are under `/api` and use the session cookie set by login. **S** = sup
 | `POST /auth/login` | Sign in with `{ email, password }`; sets the session cookie. |
 | `POST /auth/logout` | Sign out. |
 | `GET /auth/me` | Current user. |
-| `GET /stats/summary?from&to[&campaignId][&sourceId]` | Totals and derived CPI/CPA/ROAS. |
+| `GET /stats/summary?from&to[&advertiserId][&campaignId][&sourceId]` | Totals and derived ratios, with role-dependent money fields (see Roles). |
+| `GET /stats/report?from&to[&groupBy][&advertiserId][&campaignId][&sourceId]` | Report rows grouped by any of `date`/`week`/`month` (one), `advertiser`, `offer`, `publisher`, plus totals. All-zero rows are skipped; at most 5,000 rows. |
+| `GET /stats/sites?from&to[...]` | Sub-publisher (site ID) installs and conversions. |
+| `GET /stats/publishers` | Publishers with data in the user's offers. |
+| `GET/PUT /reports`, `DELETE /reports/:id` | The current user's saved report setups. |
 | `GET /stats/rows?from&to[&campaignId][&sourceId][&limit][&offset]` | Daily rows. Supervisors also get fetched values and which fields are corrected. |
-| `GET /stats/campaigns` | Campaigns visible to the current user. |
+| `GET /stats/campaigns` | Offers visible to the current user, with advertiser and payout event. |
 | `GET /users` **S** | List users. |
 | `POST /users` **S** | Create a client user with assigned campaigns. |
 | `PATCH /users/:id` **S** | Rename, (de)activate, reset password, or reassign campaigns. |

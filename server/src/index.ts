@@ -8,6 +8,7 @@ import { statsRouter } from "./routes/stats.js";
 import { adminRouter } from "./routes/admin.js";
 import { uploadsRouter } from "./routes/uploads.js";
 import { appsflyerRouter } from "./routes/appsflyer.js";
+import { reportsRouter } from "./routes/reports.js";
 import { startScheduler } from "./lib/appsflyerSync.js";
 import { overridesRouter } from "./routes/overrides.js";
 
@@ -25,6 +26,7 @@ app.use("/api/stats", statsRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/uploads", uploadsRouter);
 app.use("/api/appsflyer", appsflyerRouter);
+app.use("/api/reports", reportsRouter);
 app.use("/api/overrides", overridesRouter);
 
 const port = Number(process.env.PORT ?? 4000);

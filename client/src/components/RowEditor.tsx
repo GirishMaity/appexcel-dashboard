@@ -17,7 +17,7 @@ interface HistoryEntry {
   note: string | null; at: string; by: string
 }
 
-const LABEL: Record<Metric, string> = { clicks: 'Clicks', installs: 'Installs', actions: 'Actions', spend: 'Spend', revenue: 'Revenue' }
+export const LABEL: Record<Metric, string> = { clicks: 'Clicks', installs: 'Installs', actions: 'Conversions', spend: 'Cost', revenue: 'Revenue' }
 const fmt = (n: number | null) => (n == null ? 'fetched value' : n.toLocaleString(undefined, { maximumFractionDigits: 2 }))
 
 /** Supervisor panel for correcting one day/campaign/source row. */
