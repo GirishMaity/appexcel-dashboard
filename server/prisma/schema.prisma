@@ -60,6 +60,7 @@ model Source {
   /// Non-secret per-source settings (endpoint, account id). Secrets live in env vars.
   config     Json?
   stats      DailyStat[]
+  events     EventStat[]
   syncRuns   SyncRun[]
 }
 
@@ -70,7 +71,16 @@ model Campaign {
   name        String
   /// The campaign's id in the external system, used to match API / upload rows.
   externalId  String?
+  /// AppsFlyer app id (e.g. id6480042570) whose installs/events belong to this offer.
+  afAppId     String?
+  /// Event that counts as a paid conversion ("install" for CPI offers).
+  payoutEvent String               @default("install")
+  /// What Appexcel earns per conversion (advertiser rate) -> revenue.
+  revenueRate Decimal              @default(0) @db.Decimal(12, 4)
+  /// What Appexcel pays publishers per conversion -> spend.
+  costRate    Decimal              @default(0) @db.Decimal(12, 4)
   stats       DailyStat[]
+  events      EventStat[]
   assignments CampaignAssignment[]
   createdAt   DateTime             @default(now())
 
@@ -111,6 +121,26 @@ model DailyStat {
   updatedAt  DateTime      @updatedAt
 
   @@unique([date, campaignId, sourceId])
+  @@index([campaignId, date])
+}
+
+/// AppsFlyer counts per day x offer x publisher (media source) x sub-publisher (site id) x event.
+/// Installs are stored with eventName "install". Built from raw reports, which are aggregated
+/// and discarded: device-level rows (IP, IDFA, customer ids) are never stored.
+/// DailyStat for these offers is recomputed from this table (see lib/appsflyer.ts).
+model EventStat {
+  id         String   @id @default(cuid())
+  date       DateTime @db.Date
+  campaignId String
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
+  sourceId   String
+  source     Source   @relation(fields: [sourceId], references: [id])
+  siteId     String   @default("")
+  eventName  String
+  count      Int
+  updatedAt  DateTime @updatedAt
+
+  @@unique([date, campaignId, sourceId, siteId, eventName])
   @@index([campaignId, date])
 }
 

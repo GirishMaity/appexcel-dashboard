@@ -46,3 +46,5 @@ td.over { color: #8a4b00; font-weight: 600; }
 .editor h4 { margin: 8px 0 0; }
 .history { margin: 0; padding-left: 16px; display: grid; gap: 8px; font-size: 13px; }
 .history span { display: block; font-size: 11px; color: #5b6475; }
+table.offers input { width: 100%; min-width: 90px; box-sizing: border-box; }
+input.rate { width: 90px; text-align: right; }

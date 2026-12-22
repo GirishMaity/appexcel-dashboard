@@ -125,3 +125,19 @@ statsRouter.get("/campaigns", async (req, res) => {
     }),
   );
 });
+
+/** Event counts (installs and in-app events) for the filters: the funnel. */
+statsRouter.get("/events", async (req, res) => {
+  const parsed = filters.safeParse(req.query);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  let where: Prisma.Sql | null;
+  try { where = await whereFor(req, parsed.data); } catch (e) {
+    if (e instanceof Forbidden) return res.status(403).json({ error: e.message });
+    throw e;
+  }
+  if (!where) return res.json([]);
+  const rows = await prisma.$queryRaw<{ eventName: string; count: bigint }[]>`
+    SELECT e."eventName", SUM(e."count") AS count FROM "EventStat" e WHERE ${where}
+    GROUP BY e."eventName" ORDER BY count DESC`;
+  res.json(rows.map((r) => ({ eventName: r.eventName, count: Number(r.count) })));
+});

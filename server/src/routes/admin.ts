@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db.js";
 import { requireAuth, requireSupervisor } from "../middleware/auth.js";
+import { recomputeDaily } from "../lib/appsflyer.js";
 
 /** Supervisor-only reference data: clients, sources, campaigns. */
 export const adminRouter = Router();
@@ -23,13 +24,56 @@ adminRouter.get("/sources", async (_req, res) => {
   res.json(await prisma.source.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, kind: true } }));
 });
 
+const offerSelect = {
+  id: true, name: true, clientId: true, afAppId: true, payoutEvent: true, revenueRate: true, costRate: true,
+  client: { select: { name: true } },
+} as const;
+
+/** Offers (campaigns) with their AppsFlyer app and payout rates. */
 adminRouter.get("/campaigns", async (req, res) => {
   const clientId = typeof req.query.clientId === "string" ? req.query.clientId : undefined;
   res.json(
     await prisma.campaign.findMany({
       where: clientId ? { clientId } : {},
-      orderBy: { name: "asc" },
-      select: { id: true, name: true, clientId: true },
+      orderBy: [{ client: { name: "asc" } }, { name: "asc" }],
+      select: offerSelect,
     }),
   );
+});
+
+const offerFields = z.object({
+  name: z.string().trim().min(1),
+  afAppId: z.string().trim().nullable().transform((v) => v || null),
+  payoutEvent: z.string().trim().min(1),
+  revenueRate: z.coerce.number().min(0),
+  costRate: z.coerce.number().min(0),
+});
+
+adminRouter.post("/campaigns", async (req, res) => {
+  const parsed = offerFields.partial({ afAppId: true, payoutEvent: true, revenueRate: true, costRate: true })
+    .extend({ clientId: z.string().min(1) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+  const exists = await prisma.campaign.findUnique({ where: { clientId_name: { clientId: parsed.data.clientId, name: parsed.data.name } } });
+  if (exists) return res.status(409).json({ error: "This advertiser already has an offer with that name" });
+  res.status(201).json(await prisma.campaign.create({ data: parsed.data, select: offerSelect }));
+});
+
+/** Changing the payout event or rates recomputes revenue and spend for all of the offer's days. */
+adminRouter.patch("/campaigns/:id", async (req, res) => {
+  const parsed = offerFields.partial().safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
+  const id = req.params.id;
+  if (!(await prisma.campaign.findUnique({ where: { id } }))) return res.status(404).json({ error: "Unknown offer" });
+  const offer = await prisma.campaign.update({ where: { id }, data: parsed.data, select: offerSelect });
+  const d = parsed.data;
+  if (d.payoutEvent !== undefined || d.revenueRate !== undefined || d.costRate !== undefined) await recomputeDaily(id);
+  res.json(offer);
+});
+
+/** Event names seen for an offer, most frequent first (for picking the payout event). */
+adminRouter.get("/campaigns/:id/events", async (req, res) => {
+  const rows = await prisma.eventStat.groupBy({
+    by: ["eventName"], where: { campaignId: req.params.id }, _sum: { count: true }, orderBy: { _sum: { count: "desc" } },
+  });
+  res.json(rows.map((r) => ({ eventName: r.eventName, count: r._sum.count ?? 0 })));
 });

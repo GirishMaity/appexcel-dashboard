@@ -5,6 +5,8 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Users from './pages/Users'
 import Upload from './pages/Upload'
+import Offers from './pages/Offers'
+import AppsflyerImport from './pages/AppsflyerImport'
 
 function Protected({ children, supervisorOnly }: { children: ReactNode; supervisorOnly?: boolean }) {
   const { me, loading } = useAuth()
@@ -21,6 +23,8 @@ function Shell({ children }: { children: ReactNode }) {
       <header>
         <nav>
           <Link to="/">Dashboard</Link>
+          {me?.role === 'SUPERVISOR' && <Link to="/offers">Offers</Link>}
+          {me?.role === 'SUPERVISOR' && <Link to="/appsflyer">AppsFlyer import</Link>}
           {me?.role === 'SUPERVISOR' && <Link to="/upload">Upload</Link>}
           {me?.role === 'SUPERVISOR' && <Link to="/users">Users</Link>}
         </nav>
@@ -39,6 +43,8 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/" element={<Protected><Shell><Dashboard /></Shell></Protected>} />
           <Route path="/users" element={<Protected supervisorOnly><Shell><Users /></Shell></Protected>} />
+          <Route path="/offers" element={<Protected supervisorOnly><Shell><Offers /></Shell></Protected>} />
+          <Route path="/appsflyer" element={<Protected supervisorOnly><Shell><AppsflyerImport /></Shell></Protected>} />
           <Route path="/upload" element={<Protected supervisorOnly><Shell><Upload /></Shell></Protected>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

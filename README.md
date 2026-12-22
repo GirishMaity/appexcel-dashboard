@@ -148,13 +148,26 @@ Dashboards        ──read────▶ EffectiveStat view = correction if p
 - **All dashboard reads must go through the `EffectiveStat` view** (defined in the `stat_overrides` migration). Reading `DailyStat` directly would show clients uncorrected numbers.
 - Reverting a correction deletes the `StatOverride` row; the fetched value shows again. Both the edit and the revert are kept in `StatEditLog`.
 
+### AppsFlyer data (per-event counts)
+
+AppsFlyer raw reports are counted into **`EventStat`**: one row per **day × offer × publisher (media source) × sub-publisher (site ID) × event**. Installs are stored as the event `install`. The offer's `DailyStat` rows are then rebuilt from it (`server/src/lib/appsflyer.ts`):
+
+- `installs` = install count, `actions` = count of the offer's **payout event** (`install` for CPI offers)
+- `revenue` = actions × the offer's **earn rate**, `spend` = actions × its **pay rate**
+- clicks are left alone; admin corrections still apply on top
+
+Changing an offer's payout event or rates rebuilds all of its days. Device-level rows (IP, IDFA, customer IDs) are never stored: the browser keeps only event time, event name, media source, site ID and app ID before uploading.
+
+Naming: in the database an advertiser is a `Client`, an offer is a `Campaign` and a publisher is a `Source`.
+
 ### Other tables
 
 | Table | Purpose |
 | --- | --- |
 | `Client` | An Appexcel customer. |
 | `User` | Supervisor or client user. Client users belong to one client. |
-| `Campaign` | Belongs to one client. Created automatically by name on import. |
+| `Campaign` | An offer. Belongs to one client (advertiser); has its AppsFlyer app ID, payout event and rates. Created automatically by name on manual import. |
+| `EventStat` | AppsFlyer counts per day, offer, publisher, site ID and event. |
 | `CampaignAssignment` | Which campaigns a client user may see. |
 | `Source` | Ad network, tracker or "Manual upload". |
 | `ColumnMapping` | Saved upload mappings (standard field → file column). |
@@ -188,6 +201,12 @@ Access is enforced on the server. `visibleCampaignIds()` in `server/src/middlewa
 - Invalid rows are skipped and listed with their row number in the file.
 - JSON files must contain an array of objects, either at the top level or nested anywhere inside.
 
+## Importing AppsFlyer reports
+
+1. On **Offers**, add the offer (advertiser, name, payout event, earn and pay rate per conversion). The AppsFlyer app ID is filled in on the first import if left blank.
+2. On **AppsFlyer import**, choose the offer and one or more raw reports (installs and/or in-app events CSVs).
+3. **Import.** Each file replaces the offer's counts for its date range (installs files replace installs, events files replace events), so overlapping and repeated files are safe. A file for a different app than the offer's is refused.
+
 ## API reference
 
 All routes are under `/api` and use the session cookie set by login. **S** = supervisor only.
@@ -205,7 +224,12 @@ All routes are under `/api` and use the session cookie set by login. **S** = sup
 | `PATCH /users/:id` **S** | Rename, (de)activate, reset password, or reassign campaigns. |
 | `GET/POST /admin/clients` **S** | List or create clients. |
 | `GET /admin/sources` **S** | List sources. |
-| `GET /admin/campaigns[?clientId]` **S** | List campaigns. |
+| `GET /admin/campaigns[?clientId]` **S** | List offers with app ID, payout event and rates. |
+| `POST /admin/campaigns` **S** | Create an offer. |
+| `PATCH /admin/campaigns/:id` **S** | Edit an offer; rate or payout-event changes rebuild its numbers. |
+| `GET /admin/campaigns/:id/events` **S** | Event names seen for an offer. |
+| `POST /appsflyer/import` **S** | Import AppsFlyer rows `{ fileName, campaignId, rows: [{ t, e, m, s, a }] }`. |
+| `GET /stats/events?from&to[&campaignId][&sourceId]` | Event counts (funnel), scoped like the other stats. |
 | `GET /uploads` **S** | Recent uploads. |
 | `GET /uploads/mappings` **S** | Saved column mappings. |
 | `POST /uploads/import` **S** | Import parsed rows with a mapping. |
