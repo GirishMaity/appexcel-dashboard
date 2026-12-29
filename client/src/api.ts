@@ -1,5 +1,10 @@
-export type Role = 'SUPERVISOR' | 'CLIENT'
-export interface Me { id: string; name: string; email: string; role: Role }
+import type { Access } from './access'
+
+export interface Me {
+  id: string; name: string; email: string; access: Access
+  /** Chosen columns per screen, in order. */
+  views: Record<string, string[]>
+}
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {

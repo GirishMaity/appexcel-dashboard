@@ -4,12 +4,11 @@ import { api } from '../api'
 export const METRICS = ['clicks', 'installs', 'actions', 'spend', 'revenue'] as const
 export type Metric = (typeof METRICS)[number]
 
+/** One daily row: metrics the role may see, plus what the edit panel needs for roles that make corrections. */
 export interface StatRow {
-  id: string; date: string; campaign: string; source: string
-  clicks: number; installs: number; actions: number; spend: number; revenue: number
-  /** Supervisor only */
-  overridden?: Metric[]
-  fetched?: Record<Metric, number>
+  id: string; date: string; offer: string; publisher: string
+  edit?: { values: Record<Metric, number>; fetched: Record<Metric, number>; overridden: Metric[] }
+  [metric: string]: unknown
 }
 
 interface HistoryEntry {
@@ -20,9 +19,9 @@ interface HistoryEntry {
 export const LABEL: Record<Metric, string> = { clicks: 'Clicks', installs: 'Installs', actions: 'Conversions', spend: 'Cost', revenue: 'Revenue' }
 const fmt = (n: number | null) => (n == null ? 'fetched value' : n.toLocaleString(undefined, { maximumFractionDigits: 2 }))
 
-/** Supervisor panel for correcting one day/campaign/source row. */
-export default function RowEditor({ row, onClose, onChanged }: { row: StatRow; onClose: () => void; onChanged: () => void }) {
-  const [draft, setDraft] = useState<Record<Metric, string>>(() => Object.fromEntries(METRICS.map((m) => [m, String(row[m])])) as Record<Metric, string>)
+/** Panel for correcting one day/campaign/source row. */
+export default function RowEditor({ row, edit, onClose, onChanged }: { row: StatRow; edit: NonNullable<StatRow['edit']>; onClose: () => void; onChanged: () => void }) {
+  const [draft, setDraft] = useState<Record<Metric, string>>(() => Object.fromEntries(METRICS.map((m) => [m, String(edit.values[m])])) as Record<Metric, string>)
   const [note, setNote] = useState('')
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [busy, setBusy] = useState(false)
@@ -31,7 +30,7 @@ export default function RowEditor({ row, onClose, onChanged }: { row: StatRow; o
   const loadHistory = () => api<HistoryEntry[]>(`/overrides/${row.id}/history`).then(setHistory).catch(() => {})
   useEffect(() => { loadHistory() }, [row.id])
 
-  const changed = METRICS.filter((m) => draft[m].trim() !== '' && Number(draft[m]) !== row[m])
+  const changed = METRICS.filter((m) => draft[m].trim() !== '' && Number(draft[m]) !== edit.values[m])
 
   const save = async () => {
     setBusy(true); setError('')
@@ -47,7 +46,7 @@ export default function RowEditor({ row, onClose, onChanged }: { row: StatRow; o
     setBusy(true); setError('')
     try {
       await api(`/overrides/${row.id}/${m}`, { method: 'DELETE', body: JSON.stringify({ note: note || undefined }) })
-      setDraft((d) => ({ ...d, [m]: String(row.fetched?.[m] ?? '') }))
+      setDraft((d) => ({ ...d, [m]: String(edit.fetched[m]) }))
       onChanged(); loadHistory()
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
@@ -55,18 +54,18 @@ export default function RowEditor({ row, onClose, onChanged }: { row: StatRow; o
   return (
     <aside className="editor">
       <header>
-        <div><strong>{row.campaign}</strong><span>{row.source} · {row.date}</span></div>
+        <div><strong>{row.offer}</strong><span>{row.publisher} · {row.date}</span></div>
         <button onClick={onClose} aria-label="Close">×</button>
       </header>
       <table>
         <thead><tr><th /><th>Fetched</th><th>Shown to client</th><th /></tr></thead>
         <tbody>
           {METRICS.map((m) => {
-            const isOver = row.overridden?.includes(m)
+            const isOver = edit.overridden.includes(m)
             return (
               <tr key={m} className={isOver ? 'over' : ''}>
                 <td>{LABEL[m]}</td>
-                <td className="num">{fmt(row.fetched?.[m] ?? null)}</td>
+                <td className="num">{fmt(edit.fetched[m])}</td>
                 <td><input type="number" min="0" step={m === 'spend' || m === 'revenue' ? '0.01' : '1'} value={draft[m]}
                   onChange={(e) => setDraft((d) => ({ ...d, [m]: e.target.value }))} /></td>
                 <td>{isOver && <button disabled={busy} onClick={() => revert(m)} title="Show the fetched value again">Revert</button>}</td>

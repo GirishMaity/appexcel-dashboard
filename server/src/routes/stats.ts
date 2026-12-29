@@ -2,16 +2,18 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db.js";
-import { requireAuth, visibleCampaignIds } from "../middleware/auth.js";
+import { requireAny, requireAuth, visibleCampaignIds } from "../middleware/auth.js";
+import type { Access } from "../lib/access.js";
 
 /**
  * Dashboard reads. Money comes from the "EffectiveStat" view, so admin
  * overrides are applied for every role.
  *
  * Money meaning: revenue = what Appexcel earns from the advertiser,
- * spend (shown to supervisors as "cost") = what Appexcel pays publishers.
+ * spend (shown to Appexcel staff as "cost") = what Appexcel pays publishers.
  * Client users are advertisers: they see Appexcel's revenue as their "spend"
- * and never see publisher cost or profit. That rule is enforced here.
+ * and never see publisher cost or profit. That rule is enforced here, along
+ * with the metrics and screens each role was given.
  */
 export const statsRouter = Router();
 statsRouter.use(requireAuth);
@@ -57,31 +59,65 @@ const num = (v: unknown) => (v == null ? 0 : Number(v));
 const ratio = (a: number, b: number) => (b ? a / b : null);
 
 /**
- * Totals -> the metrics a role may see, with ratios derived from sums
+ * Totals -> the metrics this role may see, with ratios derived from sums
  * (averaging per-day ratios gives wrong answers).
  */
-function metrics(s: Record<string, unknown>, supervisor: boolean) {
+function metrics(s: Record<string, unknown>, access: Access): Record<string, number | null> {
   const clicks = num(s.clicks), installs = num(s.installs), conversions = num(s.actions);
-  const revenue = num(s.revenue), cost = num(s.spend);
-  const common = { clicks, installs, conversions, cr: ratio(conversions, clicks), cvr: ratio(conversions, installs) };
-  if (!supervisor) {
-    return { ...common, spend: revenue, cpi: ratio(revenue, installs), cpa: ratio(revenue, conversions) };
-  }
-  const profit = revenue - cost;
-  return {
-    ...common, revenue, cost, profit, margin: ratio(profit, revenue),
-    ecpi: ratio(revenue, installs), ecpa: ratio(revenue, conversions),
+  const revenue = num(s.revenue), cost = num(s.spend), profit = revenue - cost;
+  const all: Record<string, number | null> = {
+    clicks, installs, conversions, cr: ratio(conversions, clicks), cvr: ratio(conversions, installs),
+    ...(access.side === "CLIENT"
+      ? { spend: revenue, cpi: ratio(revenue, installs), cpa: ratio(revenue, conversions) }
+      : { revenue, cost, profit, margin: ratio(profit, revenue), ecpi: ratio(revenue, installs), ecpa: ratio(revenue, conversions) }),
   };
+  return Object.fromEntries(access.metrics.map((m) => [m, all[m]]));
 }
 
 const SUMS = Prisma.sql`SUM(e."clicks") AS clicks, SUM(e."installs") AS installs, SUM(e."actions") AS actions,
   SUM(e."spend") AS spend, SUM(e."revenue") AS revenue`;
 
-statsRouter.get("/summary", async (req, res) => {
+/** The same metrics as SQL, for filtering by value. `sum` for grouped rows, plain for single rows. */
+function metricSql(key: string, sum: boolean): Prisma.Sql {
+  const col = (c: string) => Prisma.raw(sum ? `SUM(e."${c}")::numeric` : `e."${c}"::numeric`);
+  const div = (a: Prisma.Sql, b: Prisma.Sql) => Prisma.sql`(${a}) / NULLIF(${b}, 0)`;
+  const revenue = col("revenue"), cost = col("spend"), installs = col("installs"), conversions = col("actions"), clicks = col("clicks");
+  switch (key) {
+    case "clicks": return clicks;
+    case "installs": return installs;
+    case "conversions": return conversions;
+    case "revenue": case "spend": return revenue; // a client's spend is Appexcel's revenue
+    case "cost": return cost;
+    case "profit": return Prisma.sql`(${revenue} - ${cost})`;
+    case "margin": return div(Prisma.sql`${revenue} - ${cost}`, revenue);
+    case "cr": return div(conversions, clicks);
+    case "cvr": return div(conversions, installs);
+    case "ecpi": case "cpi": return div(revenue, installs);
+    case "ecpa": case "cpa": return div(revenue, conversions);
+    default: throw new Error(`No SQL for metric ${key}`);
+  }
+}
+
+const OPS: Record<string, Prisma.Sql> = { gt: Prisma.sql`>`, gte: Prisma.sql`>=`, lt: Prisma.sql`<`, lte: Prisma.sql`<=` };
+
+/**
+ * "installs:gt:100,cvr:gte:0.1" -> SQL conditions. Metrics the role can't see are
+ * refused: filtering by a hidden number would reveal it.
+ */
+function valueFilters(where: string | undefined, access: Access, sum: boolean): Prisma.Sql[] {
+  return (where ?? "").split(",").filter(Boolean).slice(0, 10).map((f) => {
+    const [key, op, value] = f.split(":");
+    if (!access.metrics.includes(key)) throw new Forbidden("You can't filter by that metric");
+    if (!Object.hasOwn(OPS, op) || !value || !Number.isFinite(Number(value))) throw new Forbidden("Filters look like installs:gt:100");
+    return Prisma.sql`${metricSql(key, sum)} ${OPS[op]} ${String(Number(value))}::numeric`;
+  });
+}
+
+statsRouter.get("/summary", requireAny("overview", "reports", "publishers"), async (req, res) => {
   const s = await scoped(req, res, filters);
   if (!s) return;
   const rows = s.where ? await prisma.$queryRaw<Record<string, unknown>[]>`SELECT ${SUMS} FROM "EffectiveStat" e WHERE ${s.where}` : [{}];
-  res.json(metrics(rows[0], req.user!.role === "SUPERVISOR"));
+  res.json(metrics(rows[0], req.user!.access));
 });
 
 /** Report dimensions: SQL expression and output column. Whitelisted, never user SQL. */
@@ -97,6 +133,7 @@ type Dim = keyof typeof DIMS;
 const TIME: Dim[] = ["date", "week", "month"];
 
 const reportQuery = filters.extend({
+  where: z.string().max(500).optional(),
   groupBy: z.string().optional().transform((v, ctx) => {
     const dims = (v ? v.split(",") : []).filter(Boolean);
     for (const d of dims) if (!(d in DIMS)) { ctx.addIssue({ code: "custom", message: `Unknown dimension ${d}` }); return z.NEVER; }
@@ -106,75 +143,97 @@ const reportQuery = filters.extend({
 });
 const REPORT_LIMIT = 5000;
 
+/** Value filters for this request, answering 403 itself. */
+function conditions(req: Request, res: Response, where: string | undefined, sum: boolean) {
+  try {
+    return valueFilters(where, req.user!.access, sum);
+  } catch (e) {
+    if (e instanceof Forbidden) { res.status(403).json({ error: e.message }); return; }
+    throw e;
+  }
+}
+
 /**
  * Swaarm-style report: totals grouped by any of date/week/month, advertiser,
- * offer, publisher. No groupBy returns a single totals row.
+ * offer, publisher. No groupBy returns a single totals row. `where` keeps only
+ * groups whose totals match, and the overall totals then cover just those.
  */
-statsRouter.get("/report", async (req, res) => {
+statsRouter.get("/report", requireAny("overview", "reports", "publishers"), async (req, res) => {
   const s = await scoped(req, res, reportQuery);
   if (!s) return;
   const dims = s.q.groupBy;
-  const supervisor = req.user!.role === "SUPERVISOR";
-  if (!s.where) return res.json({ rows: [], totals: metrics({}, supervisor), truncated: false });
+  const access = req.user!.access;
+  const conds = conditions(req, res, s.q.where, true);
+  if (!conds) return;
+  if (!s.where) return res.json({ rows: [], totals: metrics({}, access), truncated: false });
 
   const select = dims.map((d) => Prisma.sql`${DIMS[d].expr} AS ${Prisma.raw(`"${d}"`)}`);
   const groupOrder = dims.map((_, i) => Prisma.raw(String(i + 1)));
-  const raw = await prisma.$queryRaw<Record<string, unknown>[]>`
+  const having = [
+    ...(dims.length ? [Prisma.sql`SUM(e."clicks") + SUM(e."installs") + SUM(e."actions") + SUM(e."spend") + SUM(e."revenue") <> 0`] : []),
+    ...conds,
+  ];
+  const grouped = Prisma.sql`
     SELECT ${select.length ? Prisma.sql`${Prisma.join(select)},` : Prisma.empty} ${SUMS}
     FROM "EffectiveStat" e
     JOIN "Campaign" c ON c."id" = e."campaignId"
     JOIN "Client" cl ON cl."id" = c."clientId"
     JOIN "Source" s ON s."id" = e."sourceId"
     WHERE ${s.where}
-    ${groupOrder.length ? Prisma.sql`GROUP BY ${Prisma.join(groupOrder)}
-      HAVING SUM(e."clicks") + SUM(e."installs") + SUM(e."actions") + SUM(e."spend") + SUM(e."revenue") <> 0
-      ORDER BY ${Prisma.join(groupOrder)}` : Prisma.empty}
-    LIMIT ${REPORT_LIMIT + 1}`;
-
-  const [totalsRow] = await prisma.$queryRaw<Record<string, unknown>[]>`SELECT ${SUMS} FROM "EffectiveStat" e WHERE ${s.where}`;
+    ${groupOrder.length ? Prisma.sql`GROUP BY ${Prisma.join(groupOrder)}` : Prisma.empty}
+    ${having.length ? Prisma.sql`HAVING ${Prisma.join(having, " AND ")}` : Prisma.empty}`;
+  const raw = await prisma.$queryRaw<Record<string, unknown>[]>`
+    ${grouped} ${groupOrder.length ? Prisma.sql`ORDER BY ${Prisma.join(groupOrder)}` : Prisma.empty} LIMIT ${REPORT_LIMIT + 1}`;
+  const [totalsRow] = await prisma.$queryRaw<Record<string, unknown>[]>`SELECT ${SUMS} FROM (${grouped}) e`;
   res.json({
-    rows: raw.slice(0, REPORT_LIMIT).map((r) => ({ ...Object.fromEntries(dims.map((d) => [d, r[d]])), ...metrics(r, supervisor) })),
-    totals: metrics(totalsRow, supervisor),
+    rows: raw.slice(0, REPORT_LIMIT).map((r) => ({ ...Object.fromEntries(dims.map((d) => [d, r[d]])), ...metrics(r, access) })),
+    totals: metrics(totalsRow, access),
     truncated: raw.length > REPORT_LIMIT,
   });
 });
 
 const rowsQuery = filters.extend({
+  where: z.string().max(500).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });
 
-/** Day-level rows, newest first. Supervisors also get fetched values for the edit panel. */
-statsRouter.get("/rows", async (req, res) => {
+/** Day-level rows, newest first. Roles that make corrections also get the raw and fetched values for the edit panel. */
+statsRouter.get("/rows", requireAny("daily"), async (req, res) => {
   const s = await scoped(req, res, rowsQuery);
   if (!s) return;
+  const conds = conditions(req, res, s.q.where, false);
+  if (!conds) return;
   if (!s.where) return res.json({ total: 0, rows: [] });
 
+  const where = Prisma.join([s.where, ...conds], " AND ");
   const { limit, offset } = s.q;
-  const [{ total }] = await prisma.$queryRaw<{ total: bigint }[]>`SELECT COUNT(*) AS total FROM "EffectiveStat" e WHERE ${s.where}`;
+  const [{ total }] = await prisma.$queryRaw<{ total: bigint }[]>`SELECT COUNT(*) AS total FROM "EffectiveStat" e WHERE ${where}`;
   const raw = await prisma.$queryRaw<Record<string, unknown>[]>`
     SELECT e.*, c."name" AS "campaign", s."name" AS "source"
     FROM "EffectiveStat" e
     JOIN "Campaign" c ON c."id" = e."campaignId"
     JOIN "Source" s ON s."id" = e."sourceId"
-    WHERE ${s.where}
-    ORDER BY e."date" DESC, c."name", s."name"
+    WHERE ${where}
+    ORDER BY e."date" DESC, c."name", s."name", e."id"
     LIMIT ${limit} OFFSET ${offset}`;
 
-  const supervisor = req.user!.role === "SUPERVISOR";
-  const rows = raw.map((r) => {
-    const base = { id: r.id, date: (r.date as Date).toISOString().slice(0, 10), campaign: r.campaign, source: r.source,
-      clicks: num(r.clicks), installs: num(r.installs), actions: num(r.actions) };
-    if (!supervisor) return { ...base, spend: num(r.revenue) }; // the advertiser's spend = Appexcel revenue
-    return {
-      ...base, spend: num(r.spend), revenue: num(r.revenue),
-      overridden: r.overriddenFields as string[],
-      fetched: {
-        clicks: num(r.fetchedClicks), installs: num(r.fetchedInstalls), actions: num(r.fetchedActions),
-        spend: num(r.fetchedSpend), revenue: num(r.fetchedRevenue),
+  const { access } = req.user!;
+  const editable = access.permissions.includes("corrections");
+  const rows = raw.map((r) => ({
+    id: r.id, date: (r.date as Date).toISOString().slice(0, 10), offer: r.campaign, publisher: r.source,
+    ...metrics(r, access),
+    ...(editable ? {
+      edit: {
+        values: { clicks: num(r.clicks), installs: num(r.installs), actions: num(r.actions), spend: num(r.spend), revenue: num(r.revenue) },
+        fetched: {
+          clicks: num(r.fetchedClicks), installs: num(r.fetchedInstalls), actions: num(r.fetchedActions),
+          spend: num(r.fetchedSpend), revenue: num(r.fetchedRevenue),
+        },
+        overridden: r.overriddenFields as string[],
       },
-    };
-  });
+    } : {}),
+  }));
   res.json({ total: Number(total), rows });
 });
 
@@ -201,12 +260,19 @@ statsRouter.get("/publishers", async (req, res) => {
 });
 
 /** Event counts (installs and in-app events) for the filters: the funnel. */
-statsRouter.get("/events", async (req, res) => {
+statsRouter.get("/events", requireAny("funnel"), async (req, res) => {
   const s = await scoped(req, res, filters);
   if (!s) return;
   if (!s.where) return res.json([]);
+  // The funnel must not show counts the role had hidden as metrics.
+  const can = (m: string) => req.user!.access.metrics.includes(m);
+  const visible = [
+    s.where,
+    ...(can("installs") ? [] : [Prisma.sql`e."eventName" <> 'install'`]),
+    ...(can("conversions") ? [] : [Prisma.sql`e."eventName" <> (SELECT "payoutEvent" FROM "Campaign" WHERE "id" = e."campaignId")`]),
+  ];
   const rows = await prisma.$queryRaw<{ eventName: string; count: bigint }[]>`
-    SELECT e."eventName", SUM(e."count") AS count FROM "EventStat" e WHERE ${s.where}
+    SELECT e."eventName", SUM(e."count") AS count FROM "EventStat" e WHERE ${Prisma.join(visible, " AND ")}
     GROUP BY e."eventName" ORDER BY count DESC`;
   res.json(rows.map((r) => ({ eventName: r.eventName, count: Number(r.count) })));
 });
@@ -216,7 +282,7 @@ statsRouter.get("/events", async (req, res) => {
  * (each offer's payout event). Counts only: money is kept per publisher-day,
  * where admin corrections apply.
  */
-statsRouter.get("/sites", async (req, res) => {
+statsRouter.get("/sites", requireAny("publishers"), async (req, res) => {
   const s = await scoped(req, res, filters);
   if (!s) return;
   if (!s.where) return res.json([]);
@@ -231,5 +297,10 @@ statsRouter.get("/sites", async (req, res) => {
     GROUP BY 1, 2
     HAVING SUM(e."count") FILTER (WHERE e."eventName" IN ('install', c."payoutEvent")) > 0
     ORDER BY installs DESC LIMIT 2000`;
-  res.json(rows.map((r) => ({ publisher: r.publisher, siteId: r.siteId, installs: Number(r.installs), conversions: Number(r.conversions) })));
+  const can = (m: string) => req.user!.access.metrics.includes(m);
+  res.json(rows.map((r) => ({
+    publisher: r.publisher, siteId: r.siteId,
+    ...(can("installs") ? { installs: Number(r.installs) } : {}),
+    ...(can("conversions") ? { conversions: Number(r.conversions) } : {}),
+  })));
 });

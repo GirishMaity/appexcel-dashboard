@@ -1,14 +1,15 @@
-import type { Role } from './api'
+import type { Side } from './access'
+import type { Me } from './api'
 
 /**
  * Metric definitions shared by the overview, reports and publisher pages.
- * The server decides which metrics a role receives (clients never get cost or
- * profit); these only label and format them.
+ * The server decides which metrics a role receives (clients never get cost,
+ * profit or margin); these only label and format them.
  */
 export type Format = 'int' | 'money' | 'pct' | 'rate'
 export interface MetricDef { key: string; label: string; format: Format; hint: string }
 
-const SUPERVISOR: MetricDef[] = [
+const INTERNAL: MetricDef[] = [
   { key: 'revenue', label: 'Revenue', format: 'money', hint: 'Earned from advertisers (conversions × earn rate)' },
   { key: 'cost', label: 'Cost', format: 'money', hint: 'Paid to publishers (conversions × pay rate)' },
   { key: 'profit', label: 'Profit', format: 'money', hint: 'Revenue − cost' },
@@ -33,9 +34,14 @@ const CLIENT: MetricDef[] = [
   { key: 'cpa', label: 'CPA', format: 'rate', hint: 'Spend ÷ conversions' },
 ]
 
-export const metricsFor = (role: Role | undefined) => (role === 'SUPERVISOR' ? SUPERVISOR : CLIENT)
-/** The headline money metric: revenue for Appexcel, spend for an advertiser. */
-export const moneyKey = (role: Role | undefined) => (role === 'SUPERVISOR' ? 'revenue' : 'spend')
+export const METRICS: Record<Side, MetricDef[]> = { INTERNAL, CLIENT }
+/** The metrics this user's role may see. */
+export const metricsFor = (me: Me | null) => (me ? METRICS[me.access.side].filter((d) => me.access.metrics.includes(d.key)) : [])
+/** The headline metric: revenue for Appexcel, spend for an advertiser, else the first one the role has. */
+export const moneyKey = (me: Me | null) => {
+  const defs = metricsFor(me)
+  return (defs.find((d) => d.key === 'revenue' || d.key === 'spend') ?? defs[0])?.key ?? ''
+}
 
 export function fmt(v: unknown, f: Format): string {
   if (v == null || (typeof v === 'number' && !Number.isFinite(v))) return '—'

@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db.js";
-import { requireAuth, requireSupervisor } from "../middleware/auth.js";
+import { requireAny, requireAuth } from "../middleware/auth.js";
 import { countEvents, recomputeDaily, storeEvents } from "../lib/appsflyer.js";
 import { SyncError, syncOffer, tokenConfigured } from "../lib/appsflyerSync.js";
 
 /** Import of AppsFlyer raw installs / in-app events reports into an offer. */
 export const appsflyerRouter = Router();
-appsflyerRouter.use(requireAuth, requireSupervisor);
+appsflyerRouter.use(requireAuth, requireAny("appsflyer"));
 
 const importBody = z.object({
   fileName: z.string().min(1),

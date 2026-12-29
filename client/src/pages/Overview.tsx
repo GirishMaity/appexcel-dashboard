@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { useAuth } from '../auth'
 import TrendChart from '../components/TrendChart'
-import { daysAgo, fmt, iso, metricsFor, moneyKey, type MetricDef, type Totals } from '../metrics'
+import ColumnPicker, { pick } from '../components/ColumnPicker'
+import { daysAgo, fmt, iso, metricsFor, moneyKey, type Totals } from '../metrics'
 
 export interface OfferOption { id: string; name: string; clientId: string; advertiser: string; payoutEvent: string }
 interface Report { rows: (Totals & Record<string, string>)[]; totals: Totals; truncated: boolean }
@@ -61,10 +62,10 @@ function Change({ cur, prev }: { cur: number | null; prev: number | null }) {
 }
 
 export default function Overview() {
-  const { me } = useAuth()
-  const defs = metricsFor(me?.role)
-  const money = moneyKey(me?.role)
-  const supervisor = me?.role === 'SUPERVISOR'
+  const { me, can, setView } = useAuth()
+  const defs = metricsFor(me)
+  const money = moneyKey(me)
+  const internal = me?.access.side === 'INTERNAL'
   const { offers, advertisers } = useFilterOptions()
   const [advertiserId, setAdvertiserId] = useState('')
   const [campaignId, setCampaignId] = useState('')
@@ -78,8 +79,11 @@ export default function Overview() {
 
   const scope = { advertiserId, campaignId }
   const ps = useMemo(periods, [])
-  const cardMetrics: MetricDef[] = (supervisor ? ['revenue', 'profit', 'conversions', 'installs'] : ['spend', 'conversions', 'installs', 'cpa'])
-    .map((k) => defs.find((d) => d.key === k)!)
+  const metricDef = defs.find((d) => d.key === metric) ?? defs[0]
+  const cardDefaults = internal ? ['revenue', 'profit', 'conversions', 'installs'] : ['spend', 'conversions', 'installs', 'cpa']
+  const tableDefaults = [money, 'conversions', 'installs', ...(internal ? ['profit', 'margin'] : ['cpa'])]
+  const cardMetrics = pick(defs, me?.views['overview.cards'], cardDefaults)
+  const topCols = pick(defs, me?.views.overview, tableDefaults)
 
   useEffect(() => {
     setError('')
@@ -97,14 +101,12 @@ export default function Overview() {
       .then((r) => setSeries(r.rows)).catch(() => {})
   }, [advertiserId, campaignId, interval])
 
-  const metricDef = defs.find((d) => d.key === metric) ?? defs[0]
   const sortTop = (rows: Report['rows']) => [...rows].sort((a, b) => Number(b[money] ?? 0) - Number(a[money] ?? 0)).slice(0, 8)
-  const topCols = defs.filter((d) => [money, 'conversions', 'installs', ...(supervisor ? ['profit', 'margin'] : ['cpa'])].includes(d.key))
 
   return (
     <section>
       <div className="filters">
-        {supervisor && (
+        {internal && (
           <label>Advertiser
             <select value={advertiserId} onChange={(e) => { setAdvertiserId(e.target.value); setCampaignId('') }}>
               <option value="">All advertisers</option>
@@ -118,6 +120,8 @@ export default function Overview() {
             {offers.filter((o) => !advertiserId || o.clientId === advertiserId).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         </label>
+        <ColumnPicker label="Cards" options={defs} value={cardMetrics.map((d) => d.key)} onChange={(c) => setView('overview.cards', c)} />
+        <ColumnPicker label="Table columns" options={defs} value={topCols.map((d) => d.key)} onChange={(c) => setView('overview', c)} />
       </div>
       {error && <p className="error">{error}</p>}
 
@@ -140,7 +144,7 @@ export default function Overview() {
         <div className="panel-head">
           <h3>{metricDef.label} <small>{INTERVALS[interval].label.toLowerCase()}, {interval === 'date' ? 'last 30 days' : interval === 'week' ? 'last 12 weeks' : 'last 12 months'}</small></h3>
           <div className="inline">
-            <select value={metric} onChange={(e) => setMetric(e.target.value)} aria-label="Metric">
+            <select value={metricDef.key} onChange={(e) => setMetric(e.target.value)} aria-label="Metric">
               {defs.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
             </select>
             <div className="seg" role="group" aria-label="Interval">
@@ -153,14 +157,14 @@ export default function Overview() {
         <TrendChart name={metricDef.label} format={metricDef.format}
           points={periodLabels(interval, daysAgo(INTERVALS[interval].days), daysAgo(1)).map((label) => {
             const r = series.find((x) => x[interval] === label)
-            return { label, value: r ? (r[metric] as number | null) : null }
+            return { label, value: r ? (r[metricDef.key] as number | null) : null }
           })} />
       </div>
 
       <div className="two">
         {[['Top offers', 'offer', topOffers], ['Top publishers', 'publisher', topPublishers]].map(([title, dim, rows]) => (
           <div className="panel" key={dim as string}>
-            <h3>{title as string} <small>last 30 days · <Link to={`/reports?groupBy=${dim}`}>full report</Link></small></h3>
+            <h3>{title as string} <small>last 30 days {can('reports') && <Link to={`/reports?groupBy=${dim}`}>full report</Link>}</small></h3>
             <table>
               <thead><tr><th>{dim === 'offer' ? 'Offer' : 'Publisher'}</th>{topCols.map((c) => <th key={c.key} className="num">{c.label}</th>)}</tr></thead>
               <tbody>

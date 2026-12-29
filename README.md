@@ -1,6 +1,6 @@
 # Appexcel Campaign Performance Dashboard
 
-An in-house campaign reporting dashboard for **Appexcel**, built by Conversim / XRC Studios to reduce day-to-day reliance on Swaarm. It brings live API data and uploaded historical reports into one place, with a supervisor view for the Appexcel team and a read-only view for each of their clients.
+An in-house campaign reporting dashboard for **Appexcel**, built by Conversim / XRC Studios to reduce day-to-day reliance on Swaarm. It brings live API data and uploaded historical reports into one place, with working screens for the Appexcel team and a read-only view for each of their clients.
 
 **Status:** Phase 1 in progress (4-week build). See [Roadmap](#roadmap).
 
@@ -22,14 +22,15 @@ An in-house campaign reporting dashboard for **Appexcel**, built by Conversim / 
 | Area | What it does |
 | --- | --- |
 | **Overview** | Swaarm-style home: yesterday, last 7 days and month to date, each with change vs the previous period; a daily / weekly / monthly trend for any metric; top offers and publishers. |
-| **Reports** | Custom report: break down by day, week or month plus advertiser, offer and publisher; pick metrics; sort, total, export CSV, save setups per user. |
+| **Reports** | Custom report: break down by day, week or month plus advertiser, offer and publisher; pick metrics; sort, total, export CSV, save setups per user. Admins can share a saved report with chosen roles. |
 | **Publishers** | Publisher performance with a drill-down to sub-publishers (AppsFlyer site IDs). |
 | **Funnel** | Installs and every in-app event for an offer, as a share of installs. |
-| **Daily data** | Day × offer × publisher rows; supervisors click a row to correct it. |
+| **Daily data** | Day × offer × publisher rows; roles with corrections click a row to correct it. |
+| **Columns and filters** | Choose, search and reorder the headings on Overview, Reports, Publishers and Daily data (saved per user and screen). On the last three, keep only rows that match, e.g. "Installs over 100"; totals then cover just those rows. |
 | **Manual upload** | Import past reports as CSV, XLSX or JSON. Map the file's columns to the standard fields; mappings can be saved and are re-applied automatically to files with the same columns. |
-| **Admin corrections** | Supervisors can correct any number on any row. Corrections survive later API syncs and re-uploads, can be reverted, and every change is logged with who, when and why. |
-| **Roles** | Supervisors see and manage everything. Client users see only the campaigns assigned to them, read-only. |
-| **User management** | Supervisors create, edit and deactivate client users and assign campaigns to them (API done; UI partly done). |
+| **Admin corrections** | Admins and managers can correct any number on any row. Corrections survive later API syncs and re-uploads, can be reverted, and every change is logged with who, when and why. |
+| **Roles** | Admins create roles and choose which screens, metrics and tools each one has. |
+| **User management** | Admins add people and set their role, client and offers. |
 
 ## Tech stack
 
@@ -59,7 +60,7 @@ Copy-Item server/.env.example server/.env
 # 3. Start Postgres (Docker Desktop must be running)
 npm run db:up
 
-# 4. Create the tables, then the first supervisor account
+# 4. Create the tables, then the first admin account
 npm run db:migrate
 npm run db:seed
 ```
@@ -74,7 +75,7 @@ npm run dev:server
 npm run dev:client
 ```
 
-Open http://localhost:5173 and sign in with the supervisor email and password from `server/.env`.
+Open http://localhost:5173 and sign in with the admin email and password from `server/.env`.
 
 ### Environment variables (`server/.env`)
 
@@ -84,7 +85,7 @@ Open http://localhost:5173 and sign in with the supervisor email and password fr
 | `JWT_SECRET` | Secret used to sign session cookies. **Set a long random value.** |
 | `PORT` | API port (default `4000`). |
 | `CLIENT_ORIGIN` | Allowed browser origin for CORS (default `http://localhost:5173`). |
-| `SEED_SUPERVISOR_EMAIL` | Email of the supervisor account created by `db:seed`. |
+| `SEED_SUPERVISOR_EMAIL` | Email of the admin account created by `db:seed`. |
 | `SEED_SUPERVISOR_PASSWORD` | Its password. Change it from the example value. |
 | `APPSFLYER_API_TOKEN` | AppsFlyer API V2 token for the Pull API. Without it the daily sync is off. |
 | `APPSFLYER_SYNC_HOUR_UTC` | Daily sync runs after this UTC hour (default `1`). |
@@ -99,10 +100,21 @@ Open http://localhost:5173 and sign in with the supervisor email and password fr
 | --- | --- |
 | `npm run db:up` | Start the Postgres container. |
 | `npm run db:migrate` | Apply database migrations (and create new ones after editing the schema). |
-| `npm run db:seed` | Create the supervisor account and the "Manual upload" source. Safe to re-run. |
+| `npm run db:seed` | Create the first admin account and the "Manual upload" source. Safe to re-run. |
 | `npm run dev:server` | Run the API on http://localhost:4000 with auto-reload. |
 | `npm run dev:client` | Run the React app on http://localhost:5173. It forwards `/api` requests to the API. |
 | `npm run build` | Production build of both packages. |
+| `npm test -w server` | Access-rule tests, against a separate `appexcel_test` database that they wipe. |
+
+To create the test database once (and re-run the second line after new migrations):
+
+```powershell
+docker compose exec db createdb -U appexcel appexcel_test
+```
+
+```powershell
+$env:DATABASE_URL='postgresql://appexcel:appexcel@localhost:5432/appexcel_test'; npx -w server prisma migrate deploy; Remove-Item Env:DATABASE_URL
+```
 
 ## Project structure
 
@@ -112,26 +124,30 @@ appexcel-dashboard/
 ├── client/                     React app
 │   └── src/
 │       ├── App.tsx             Routes and role-based page guards
+│       ├── access.ts          Screens and tools a role can have
 │       ├── api.ts              fetch wrapper (sends the session cookie)
-│       ├── auth.tsx            Logged-in user context
+│       ├── auth.tsx            Logged-in user, their access and column choices
 │       ├── parseFile.ts        CSV/XLSX/JSON parsing and column guessing
 │       ├── components/
-│       │   └── RowEditor.tsx   Supervisor panel for correcting a row
+│       │   ├── ColumnPicker.tsx, ValueFilter.tsx, ShareReport.tsx
+│       │   └── RowEditor.tsx   Panel for correcting a row
 │       └── pages/
 │           ├── Login.tsx
 │           ├── Dashboard.tsx   Totals, filters, daily breakdown
-│           ├── Upload.tsx      Report upload and column mapping (supervisor)
-│           └── Users.tsx       User list (supervisor)
+│           ├── Upload.tsx      Report upload and column mapping
+│           ├── Users.tsx       Add people, set role and offers (admin)
+│           └── Roles.tsx       What each role can see and do (admin)
 └── server/
     ├── prisma/
     │   ├── schema.prisma       Data model
     │   ├── migrations/         SQL migrations (incl. the EffectiveStat view)
     │   └── seed.ts
     └── src/
-        ├── index.ts            Express app and route mounting
-        ├── middleware/auth.ts  Sessions, roles, campaign scoping
+        ├── index.ts, app.ts    Server start; Express app and routes
+        ├── middleware/auth.ts  Sessions, access checks, campaign scoping
+        ├── lib/access.ts       What a role can have, and the rules for saving one
         ├── lib/importRows.ts   Row mapping, date/number parsing
-        └── routes/             auth, users, admin, stats, uploads, overrides
+        └── routes/             auth, users, roles, admin, stats, uploads, overrides
 ```
 
 ## How the data works
@@ -146,7 +162,7 @@ Every source — API syncs and uploaded files alike — lands in **`DailyStat`**
 
 ```
 API sync / upload ──writes──▶ DailyStat        (fetched values)
-Supervisor edit   ──writes──▶ StatOverride     (corrections)
+Correction        ──writes──▶ StatOverride     (corrections)
                               StatEditLog      (history of every edit and revert)
 
 Dashboards        ──read────▶ EffectiveStat view = correction if present, else fetched
@@ -173,29 +189,42 @@ Naming: in the database an advertiser is a `Client`, an offer is a `Campaign` an
 | Table | Purpose |
 | --- | --- |
 | `Client` | An Appexcel customer. |
-| `User` | Supervisor or client user. Client users belong to one client. |
+| `AccessRole` | A role: staff or client side, screens and tools, metrics, all or assigned offers. |
+| `User` | A person with one role. Client users belong to one client. |
+| `UserView` | A user's chosen columns for one screen. |
+| `SavedReport` | Saved report setups, and the roles each is shared with. |
 | `Campaign` | An offer. Belongs to one client (advertiser); has its AppsFlyer app ID, payout event and rates. Created automatically by name on manual import. |
 | `EventStat` | AppsFlyer counts per day, offer, publisher, site ID and event. |
-| `CampaignAssignment` | Which campaigns a client user may see. |
+| `CampaignAssignment` | Which offers a user may see, unless their role sees all. |
 | `Source` | Ad network, tracker or "Manual upload". |
 | `ColumnMapping` | Saved upload mappings (standard field → file column). |
 | `Upload` / `SyncRun` | Audit records for each file import and API pull (for AppsFlyer: offer, report, date range, rows, error). |
 
 ## Roles and access
 
-| | Supervisor (Appexcel) | Client user |
-| --- | --- | --- |
-| See data | All advertisers and offers | Only assigned offers |
-| Money shown | Revenue, cost (publisher payouts), profit, margin | Only their **spend** (= Appexcel's revenue). Cost, profit and margin are never sent to client users. |
-| Upload reports | Yes | No |
-| Correct numbers | Yes | No — sees the corrected values only, with no edit markers or history |
-| Manage users | Yes | No |
+Every user has one role. Admins edit roles on **Roles** and assign them on **Users**. Changes apply on the user's next request.
 
-Access is enforced on the server. `visibleCampaignIds()` in `server/src/middleware/auth.ts` decides which campaigns a user may read, and every data query is filtered through it. Hiding things in the UI is not relied on. Deactivated users are locked out on their next request.
+| Starting role | Screens | Metrics | Offers | Tools |
+| --- | --- | --- | --- | --- |
+| **Admin** (built in, can't be changed) | All | All | All | All, plus users and roles |
+| **Manager** | All | All | All | Corrections, AppsFlyer import, upload |
+| **Analyst** | All | No cost, profit or margin | Assigned | View only |
+| **Client** | All | Spend (= Appexcel's revenue), CPI, CPA and counts | Assigned, own company only | View only |
+
+**Rules the server keeps**
+
+- A client role can never have cost, profit, margin or a tool, and a role can't change from client to staff.
+- A role can't be saved if a hidden money metric could be worked out from the visible ones. So while revenue is visible, cost, profit and margin are shown or hidden together.
+- Filtering by a metric the role can't see is refused, because the result would reveal it.
+- Tools that change data need access to all offers.
+- There is always at least one active admin, and a role with users can't be deleted.
+- A shared report opens without the metrics and filters the reader's role lacks. Offers are still limited per user.
+
+Access is enforced on the server. `requireAny()` checks the role has the screen or tool, `metrics()` in `routes/stats.ts` returns only its metrics, and `visibleCampaignIds()` in `middleware/auth.ts` decides which campaigns a user may read, and every data query is filtered through it. Hiding things in the UI is not relied on. Deactivated users are locked out on their next request.
 
 ## Uploading reports
 
-1. Go to **Upload** (supervisor only).
+1. Go to **Upload** (roles with that tool).
 2. Choose the client (or add a new one) and a fallback source for files without a network column.
 3. Choose a CSV, XLSX or JSON file. The page guesses which column is which, or applies a saved mapping whose columns all exist in the file.
 4. Check the mapping and preview, optionally save the mapping, then **Import**.
@@ -229,61 +258,65 @@ Both ways in use the same counting code and replace the offer's counts for the d
 
 ## API reference
 
-All routes are under `/api` and use the session cookie set by login. **S** = supervisor only.
+All routes are under `/api` and use the session cookie set by login. **A** = admins only; **T** = needs the matching tool; the rest need the matching screen.
 
 | Method & path | Description |
 | --- | --- |
 | `POST /auth/login` | Sign in with `{ email, password }`; sets the session cookie. |
 | `POST /auth/logout` | Sign out. |
-| `GET /auth/me` | Current user. |
+| `GET /auth/me` | Current user, their access and column choices. |
+| `PUT /auth/me/views/:screen` | Save the user's columns: `{ columns }`; empty resets. |
 | `GET /stats/summary?from&to[&advertiserId][&campaignId][&sourceId]` | Totals and derived ratios, with role-dependent money fields (see Roles). |
-| `GET /stats/report?from&to[&groupBy][&advertiserId][&campaignId][&sourceId]` | Report rows grouped by any of `date`/`week`/`month` (one), `advertiser`, `offer`, `publisher`, plus totals. All-zero rows are skipped; at most 5,000 rows. |
+| `GET /stats/report?from&to[&groupBy][&advertiserId][&campaignId][&sourceId]` | Report rows grouped by any of `date`/`week`/`month` (one), `advertiser`, `offer`, `publisher`, plus totals. All-zero rows are skipped; at most 5,000 rows. `where=installs:gt:100,cvr:gte:0.1` keeps matching groups (`gt`, `gte`, `lt`, `lte`); `/stats/rows` takes it too. |
 | `GET /stats/sites?from&to[...]` | Sub-publisher (site ID) installs and conversions. |
 | `GET /stats/publishers` | Publishers with data in the user's offers. |
-| `GET/PUT /reports`, `DELETE /reports/:id` | The current user's saved report setups. |
-| `GET /stats/rows?from&to[&campaignId][&sourceId][&limit][&offset]` | Daily rows. Supervisors also get fetched values and which fields are corrected. |
+| `GET/PUT /reports`, `DELETE /reports/:id` | The user's saved report setups, plus those shared with their role. |
+| `PUT /reports/:id/share` **A** | Choose the roles that can open your report: `{ roleIds }`. |
+| `GET /stats/rows?from&to[&campaignId][&sourceId][&limit][&offset]` | Daily rows. Roles with corrections also get fetched values and which fields are corrected. |
 | `GET /stats/campaigns` | Offers visible to the current user, with advertiser and payout event. |
-| `GET /users` **S** | List users. |
-| `POST /users` **S** | Create a client user with assigned campaigns. |
-| `PATCH /users/:id` **S** | Rename, (de)activate, reset password, or reassign campaigns. |
-| `GET/POST /admin/clients` **S** | List or create clients. |
-| `GET /admin/sources` **S** | List sources. |
-| `GET /admin/campaigns[?clientId]` **S** | List offers with app ID, payout event and rates. |
-| `POST /admin/campaigns` **S** | Create an offer. |
-| `PATCH /admin/campaigns/:id` **S** | Edit an offer; rate or payout-event changes rebuild its numbers. |
-| `GET /admin/campaigns/:id/events` **S** | Event names seen for an offer. |
-| `POST /appsflyer/import` **S** | Import AppsFlyer rows `{ fileName, campaignId, rows: [{ t, e, m, s, a }] }`. |
-| `POST /appsflyer/sync` **S** | Pull from the AppsFlyer API now: `{ campaignId, from, to, reports? }`. |
-| `GET /appsflyer/runs[?campaignId]` **S** | Recent AppsFlyer pulls. |
-| `GET /appsflyer/status` **S** | Whether the token is set (never its value) and the schedule. |
+| `GET/POST /roles`, `PUT/DELETE /roles/:id` **A** | List, create, change or delete roles. |
+| `GET /users` **A** | List users. |
+| `POST /users` **A** | Add a user: name, email, password, role, client and offers. |
+| `PATCH /users/:id` **A** | Rename, (de)activate, reset password, or change role, client and offers. |
+| `GET/POST /admin/clients` **T** | List or create clients. |
+| `GET /admin/sources` **T** | List sources. |
+| `GET /admin/campaigns[?clientId]` **T** | List offers with app ID, payout event and rates. |
+| `POST /admin/campaigns` **T** | Create an offer. |
+| `PATCH /admin/campaigns/:id` **T** | Edit an offer; rate or payout-event changes rebuild its numbers. |
+| `GET /admin/campaigns/:id/events` **T** | Event names seen for an offer. |
+| `POST /appsflyer/import` **T** | Import AppsFlyer rows `{ fileName, campaignId, rows: [{ t, e, m, s, a }] }`. |
+| `POST /appsflyer/sync` **T** | Pull from the AppsFlyer API now: `{ campaignId, from, to, reports? }`. |
+| `GET /appsflyer/runs[?campaignId]` **T** | Recent AppsFlyer pulls. |
+| `GET /appsflyer/status` **T** | Whether the token is set (never its value) and the schedule. |
 | `GET /stats/events?from&to[&campaignId][&sourceId]` | Event counts (funnel), scoped like the other stats. |
-| `GET /uploads` **S** | Recent uploads. |
-| `GET /uploads/mappings` **S** | Saved column mappings. |
-| `POST /uploads/import` **S** | Import parsed rows with a mapping. |
-| `PUT /overrides/:rowId/:field` **S** | Correct a metric: `{ value, note? }`. |
-| `DELETE /overrides/:rowId/:field` **S** | Revert to the fetched value: `{ note? }`. |
-| `GET /overrides/:rowId/history` **S** | Edit history for a row. |
+| `GET /uploads` **T** | Recent uploads. |
+| `GET /uploads/mappings` **T** | Saved column mappings. |
+| `POST /uploads/import` **T** | Import parsed rows with a mapping. |
+| `PUT /overrides/:rowId/:field` **T** | Correct a metric: `{ value, note? }`. |
+| `DELETE /overrides/:rowId/:field` **T** | Revert to the fetched value: `{ note? }`. |
+| `GET /overrides/:rowId/history` **T** | Edit history for a row. |
 
 ## Roadmap
 
 **Done**
 
 - [x] Project setup, data model, local database
-- [x] Login with supervisor and client roles; server-side campaign scoping
+- [x] Login and roles; server-side campaign scoping
 - [x] Dashboard totals, filters and daily breakdown
 - [x] Manual upload (CSV, XLSX, JSON) with column mapping and saved mappings
 - [x] Admin corrections with revert and edit history
+- [x] Column choice and value filters
+- [x] Editable roles, Users and Roles screens, shared reports
 
 **Phase 1 — still to do**
 
 - [x] AppsFlyer Pull API: daily sync of installs and in-app events, manual sync, run history.
 - [ ] API integrations: AppsFlyer fraud reports (needs Protect360), plus the networks agreed for Phase 1 (candidates: AppLovin, Moloco, The Trade Desk, DV360, Amazon DSP, Swaarm). Syncs will write `DailyStat` and record a `SyncRun`.
 - [ ] Scheduled sync job
-- [ ] Users page: create-user form and campaign assignment UI
 - [ ] Clients management page
 - [ ] Source filter and per-campaign table/charts on the dashboard
-- [ ] Visual design pass (supervisor and client views)
-- [ ] Automated tests
+- [ ] Visual design pass (staff and client views)
+- [ ] Automated tests (access rules done)
 - [ ] Production deployment, user documentation and handover
 
 **Waiting on Appexcel**

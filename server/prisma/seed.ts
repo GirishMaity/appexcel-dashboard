@@ -10,10 +10,10 @@ async function main() {
   await prisma.user.upsert({
     where: { email },
     update: {},
-    create: { email, name: "Appexcel Supervisor", role: "SUPERVISOR", passwordHash: await bcrypt.hash(password, 10) },
+    create: { email, name: "Appexcel Admin", roleId: "role_admin", passwordHash: await bcrypt.hash(password, 10) },
   });
   await prisma.source.upsert({ where: { name: "Manual upload" }, update: {}, create: { name: "Manual upload", kind: "UPLOAD" } });
-  console.log(`Seeded supervisor ${email}`);
+  console.log(`Seeded admin ${email}`);
 }
 
 main().finally(() => prisma.$disconnect());

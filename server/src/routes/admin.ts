@@ -1,18 +1,19 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db.js";
-import { requireAuth, requireSupervisor } from "../middleware/auth.js";
+import { requireAny, requireAuth } from "../middleware/auth.js";
 import { recomputeDaily } from "../lib/appsflyer.js";
 
-/** Supervisor-only reference data: clients, sources, campaigns. */
+/** Reference data for the tools that change data: clients, sources, campaigns. */
 export const adminRouter = Router();
-adminRouter.use(requireAuth, requireSupervisor);
+adminRouter.use(requireAuth, requireAny("offers", "appsflyer", "upload"));
+const offersOnly = requireAny("offers");
 
 adminRouter.get("/clients", async (_req, res) => {
   res.json(await prisma.client.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }));
 });
 
-adminRouter.post("/clients", async (req, res) => {
+adminRouter.post("/clients", requireAny("offers", "upload"), async (req, res) => {
   const parsed = z.object({ name: z.string().trim().min(1) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Client name required" });
   const existing = await prisma.client.findUnique({ where: { name: parsed.data.name } });
@@ -29,14 +30,14 @@ const offerSelect = {
   client: { select: { name: true } },
 } as const;
 
-/** Offers (campaigns) with their AppsFlyer app and payout rates. */
+/** Offers (campaigns) with their AppsFlyer app. Payout rates only for roles with the Offers screen. */
 adminRouter.get("/campaigns", async (req, res) => {
   const clientId = typeof req.query.clientId === "string" ? req.query.clientId : undefined;
   res.json(
     await prisma.campaign.findMany({
       where: clientId ? { clientId } : {},
       orderBy: [{ client: { name: "asc" } }, { name: "asc" }],
-      select: offerSelect,
+      select: req.user!.access.permissions.includes("offers") ? offerSelect : { ...offerSelect, revenueRate: false, costRate: false },
     }),
   );
 });
@@ -52,7 +53,7 @@ const offerFields = z.object({
   costRate: z.coerce.number().min(0),
 });
 
-adminRouter.post("/campaigns", async (req, res) => {
+adminRouter.post("/campaigns", offersOnly, async (req, res) => {
   const parsed = offerFields.partial({ afAppId: true, afTimezone: true, payoutEvent: true, revenueRate: true, costRate: true })
     .extend({ clientId: z.string().min(1) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
@@ -62,10 +63,10 @@ adminRouter.post("/campaigns", async (req, res) => {
 });
 
 /** Changing the payout event or rates recomputes revenue and spend for all of the offer's days. */
-adminRouter.patch("/campaigns/:id", async (req, res) => {
+adminRouter.patch("/campaigns/:id", offersOnly, async (req, res) => {
   const parsed = offerFields.partial().safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") });
-  const id = req.params.id;
+  const id = String(req.params.id);
   if (!(await prisma.campaign.findUnique({ where: { id } }))) return res.status(404).json({ error: "Unknown offer" });
   const offer = await prisma.campaign.update({ where: { id }, data: parsed.data, select: offerSelect });
   const d = parsed.data;
@@ -74,9 +75,9 @@ adminRouter.patch("/campaigns/:id", async (req, res) => {
 });
 
 /** Event names seen for an offer, most frequent first (for picking the payout event). */
-adminRouter.get("/campaigns/:id/events", async (req, res) => {
+adminRouter.get("/campaigns/:id/events", offersOnly, async (req, res) => {
   const rows = await prisma.eventStat.groupBy({
-    by: ["eventName"], where: { campaignId: req.params.id }, _sum: { count: true }, orderBy: { _sum: { count: "desc" } },
+    by: ["eventName"], where: { campaignId: String(req.params.id) }, _sum: { count: true }, orderBy: { _sum: { count: "desc" } },
   });
   res.json(rows.map((r) => ({ eventName: r.eventName, count: r._sum.count ?? 0 })));
 });

@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../db.js";
-import { requireAuth, requireSupervisor } from "../middleware/auth.js";
+import { requireAny, requireAuth } from "../middleware/auth.js";
 import { aggregate, mapRows, STANDARD_FIELDS, type Mapping } from "../lib/importRows.js";
 
 export const uploadsRouter = Router();
 
 const METRIC_FIELDS = { clicks: 1, installs: 1, actions: 1, spend: 1, revenue: 1 } as const;
-uploadsRouter.use(requireAuth, requireSupervisor);
+uploadsRouter.use(requireAuth, requireAny("upload"));
 
 const mappingSchema = z
   .object(Object.fromEntries(STANDARD_FIELDS.map((f) => [f, z.string().min(1).optional()])) as Record<string, z.ZodOptional<z.ZodString>>)

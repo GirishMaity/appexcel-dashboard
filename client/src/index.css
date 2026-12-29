@@ -103,3 +103,39 @@ table.funnel td.name em { font-style: normal; font-size: 11px; color: #2b4c9b; b
 table.funnel td.bar { width: 48%; }
 table.funnel td.bar span { display: block; height: 16px; min-width: 2px; background: var(--series-1); border-radius: 0 4px 4px 0; }
 table.funnel tr.hover td { background: #f3f5fa; }
+
+/* --- Column picker, value filters, roles --- */
+.popover { position: relative; }
+.popover > button { background: #fff; border: 1px solid #ccd; border-radius: 4px; padding: 8px 12px; font: inherit; }
+.popover > button.on { border-color: #2b4c9b; color: #2b4c9b; }
+.popover small { color: var(--text-2); }
+.popover-panel { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: 290px; max-width: calc(100vw - 32px); background: #fff; border: 1px solid #dde0e6; border-radius: 8px; padding: 12px; display: grid; gap: 8px; box-shadow: 0 6px 20px rgba(20,30,60,.14); }
+.panel-head .popover-panel { left: auto; right: 0; }
+.popover-panel p { margin: 0; }
+.picker { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.picker li { display: flex; align-items: center; gap: 2px; min-height: 32px; }
+.picker li.off { color: var(--text-2); }
+.filters .picker label, .picker label { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; padding: 4px 0; }
+.picker li button { border: 0; background: none; padding: 6px; font-size: 10px; color: var(--text-2); }
+.picker li button:disabled { opacity: .25; cursor: default; }
+.popover-panel .link { justify-self: start; }
+.value-filter { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.value-filter .amount { display: flex; align-items: center; gap: 4px; }
+.value-filter .amount input { width: 100%; }
+span.chip { background: #e8eefb; border-color: #b9c7ea; cursor: default; }
+span.chip button { border: 0; background: none; padding: 0 2px; font-size: 16px; line-height: 1; }
+.role { font-size: 12px; color: var(--text-2); border: 1px solid #d5d8df; border-radius: 8px; padding: 1px 7px; margin: 0 6px; }
+.two { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+.two .panel { overflow-x: auto; }
+.panel-head h2 { margin: 0; }
+.role-form { display: grid; gap: 16px; }
+.role-form .filters { margin: 0; }
+.role-form fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.filters .chip, .role-form .chip { display: inline-flex; }
+.role-form legend { font-weight: 600; font-size: 13px; padding: 0; margin-bottom: 8px; }
+.role-form legend small { font-weight: normal; margin-left: 6px; }
+.chip:has(input:disabled) { opacity: .5; cursor: default; }
+:is(button, input, select, a):focus-visible { outline: 2px solid #2b4c9b; outline-offset: 2px; }
+@media (max-width: 640px) {
+  .popover-panel, .panel-head .popover-panel { position: fixed; top: auto; left: 16px; right: 16px; width: auto; margin-top: 4px; }
+}

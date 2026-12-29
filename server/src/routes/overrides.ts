@@ -2,11 +2,11 @@ import { Router } from "express";
 import { z } from "zod";
 import { Prisma, StatField } from "@prisma/client";
 import { prisma } from "../db.js";
-import { requireAuth, requireSupervisor } from "../middleware/auth.js";
+import { requireAny, requireAuth } from "../middleware/auth.js";
 
-/** Supervisor corrections to fetched numbers. Clients only ever see the result. */
+/** Corrections to fetched numbers. Clients only ever see the result. */
 export const overridesRouter = Router();
-overridesRouter.use(requireAuth, requireSupervisor);
+overridesRouter.use(requireAuth, requireAny("corrections"));
 
 const COUNT_FIELDS: StatField[] = ["clicks", "installs", "actions"];
 const params = z.object({ dailyStatId: z.string().min(1), field: z.nativeEnum(StatField) });
