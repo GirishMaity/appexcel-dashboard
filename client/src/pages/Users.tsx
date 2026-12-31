@@ -89,8 +89,8 @@ export default function Users() {
             <label>Name<input value={draft.name} onChange={(e) => set({ name: e.target.value })} required /></label>
             {editing === 'new' && <label>Email<input type="email" value={draft.email} onChange={(e) => set({ email: e.target.value })} required /></label>}
             <label>{editing === 'new' ? 'First password' : 'New password'}
-              <input type="password" autoComplete="new-password" minLength={8} value={draft.password} onChange={(e) => set({ password: e.target.value })}
-                required={editing === 'new'} placeholder={editing === 'new' ? 'at least 8 characters' : 'leave blank to keep'} />
+              <input type="password" autoComplete="new-password" minLength={10} value={draft.password} onChange={(e) => set({ password: e.target.value })}
+                required={editing === 'new'} placeholder={editing === 'new' ? 'at least 10 characters' : 'leave blank to keep'} />
             </label>
             <label>Role
               <select value={draft.roleId} onChange={(e) => set({ roleId: e.target.value })} required>

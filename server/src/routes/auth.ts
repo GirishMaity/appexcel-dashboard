@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { COOKIE, requireAuth, signSession } from "../middleware/auth.js";
 import { accessOf } from "../lib/access.js";
+import { clearFailures, isBlocked, recordFailure } from "../lib/loginLimit.js";
 
 export const authRouter = Router();
 
@@ -16,26 +17,30 @@ async function profile(id: string) {
   };
 }
 
+const cookieOptions = { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production" } as const;
 const loginBody = z.object({ email: z.string().email(), password: z.string().min(1) });
 
 authRouter.post("/login", async (req, res) => {
   const parsed = loginBody.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Email and password required" });
-  const user = await prisma.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
+  const email = parsed.data.email.toLowerCase();
+  if (isBlocked(email)) return res.status(429).json({ error: "Too many attempts. Try again in 15 minutes" });
+  // Counted before the password check, so parallel guesses can't slip past the limit.
+  recordFailure(email);
+  const user = await prisma.user.findUnique({ where: { email } });
   const ok = user && user.active && (await bcrypt.compare(parsed.data.password, user.passwordHash));
   if (!ok) return res.status(401).json({ error: "Invalid email or password" });
 
+  clearFailures(email);
   res.cookie(COOKIE, signSession(user.id), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    ...cookieOptions,
     maxAge: 12 * 60 * 60 * 1000,
   });
   res.json(await profile(user.id));
 });
 
 authRouter.post("/logout", (_req, res) => {
-  res.clearCookie(COOKIE);
+  res.clearCookie(COOKIE, cookieOptions);
   res.json({ ok: true });
 });
 

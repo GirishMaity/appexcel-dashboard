@@ -8,6 +8,7 @@
     "start": "node dist/index.js",
     "migrate": "prisma migrate dev",
     "seed": "tsx prisma/seed.ts",
+    "seed:demo": "tsx prisma/seed-demo.ts",
     "test": "tsx --test test/access.test.ts"
   },
   "dependencies": {

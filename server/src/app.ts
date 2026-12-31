@@ -14,6 +14,12 @@ import { overridesRouter } from "./routes/overrides.js";
 if (!process.env.JWT_SECRET) throw new Error("JWT_SECRET is not set");
 
 export const app = express();
+app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  // Per-user data: never cached by the browser or the hosting CDN.
+  res.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" });
+  next();
+});
 app.use(cors({ origin: process.env.CLIENT_ORIGIN, credentials: true }));
 app.use(express.json({ limit: "50mb" })); // uploads send parsed rows as JSON
 app.use(cookieParser());

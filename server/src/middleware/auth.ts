@@ -17,7 +17,8 @@ declare global {
   }
 }
 
-export const COOKIE = "session";
+/** Firebase Hosting only forwards a cookie with this exact name to the server. */
+export const COOKIE = "__session";
 
 /** Only the id is in the token: role and access are read on every request, so changes apply at once. */
 export function signSession(userId: string): string {

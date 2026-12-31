@@ -34,7 +34,7 @@ usersRouter.get("/", async (_req, res) => {
 const createBody = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email"),
   name: z.string().trim().min(1, "Enter a name"),
-  password: z.string().min(8, "Password needs at least 8 characters"),
+  password: z.string().min(10, "Password needs at least 10 characters"),
   roleId: z.string(),
   clientId: z.string().nullish(),
   campaignIds: z.array(z.string()).default([]),
@@ -63,7 +63,7 @@ usersRouter.post("/", async (req, res) => {
 const updateBody = z.object({
   name: z.string().trim().min(1, "Enter a name").optional(),
   active: z.boolean().optional(),
-  password: z.string().min(8, "Password needs at least 8 characters").optional(),
+  password: z.string().min(10, "Password needs at least 10 characters").optional(),
   roleId: z.string().optional(),
   clientId: z.string().nullish(),
   campaignIds: z.array(z.string()).optional(),

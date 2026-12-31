@@ -22,7 +22,7 @@ const ids: Record<string, string> = {};
 async function call(who: string, path: string, method = "GET", body?: unknown) {
   const { port } = server.address() as AddressInfo;
   const res = await fetch(`http://127.0.0.1:${port}/api${path}`, {
-    method, headers: { "Content-Type": "application/json", Cookie: `session=${signSession(ids[who])}` },
+    method, headers: { "Content-Type": "application/json", Cookie: `__session=${signSession(ids[who])}` },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: res.status, body: await res.json() };
@@ -187,4 +187,31 @@ test("column choices are saved per user and screen", async () => {
   await call("client", "/auth/me/views/daily", "PUT", { columns: [] });
   assert.deepEqual((await call("client", "/auth/me")).body.views, {});
   assert.equal((await call("client", "/auth/me/views/nope", "PUT", { columns: [] })).status, 400);
+});
+
+test("login: hosting cookie, password check and attempt limit", async () => {
+  const { port } = server.address() as AddressInfo;
+  const { default: bcrypt } = await import("bcryptjs");
+  const right = "correct-horse";
+  await prisma.user.update({ where: { id: ids.manager }, data: { passwordHash: await bcrypt.hash(right, 4) } });
+  const login = (email: string, password: string) => fetch(`http://127.0.0.1:${port}/api/auth/login`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }),
+  });
+  const ok = await login("manager@test.local", right);
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers.get("set-cookie") ?? "", /^__session=.*HttpOnly/);
+  assert.equal(ok.headers.get("cache-control"), "private, no-store");
+  for (let i = 0; i < 10; i++) assert.equal((await login("manager@test.local", "wrong")).status, 401);
+  assert.equal((await login("Manager@test.local", right)).status, 429); // even the right password waits
+  assert.equal((await login("client@test.local", "wrong")).status, 401); // other accounts aren't affected
+});
+
+test("compressed request bodies are accepted", async () => {
+  const { port } = server.address() as AddressInfo;
+  const { gzipSync } = await import("node:zlib");
+  const res = await fetch(`http://127.0.0.1:${port}/api/auth/me/views/daily`, {
+    method: "PUT", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip", Cookie: `__session=${signSession(ids.admin)}` },
+    body: gzipSync(JSON.stringify({ columns: ["installs"] })),
+  });
+  assert.equal(res.status, 200);
 });

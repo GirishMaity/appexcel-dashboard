@@ -122,36 +122,46 @@ function today(timezone: string | null) {
 const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 /**
- * Daily sync for every offer with an app ID: the last N complete days
+ * Sync every offer with an app ID for the last N complete days
  * (APPSFLYER_SYNC_DAYS, default 7), re-pulled so late events are picked up.
- * Runs once a day after APPSFLYER_SYNC_HOUR_UTC (default 1). Uses 1 installs
- * and 1 events pull per app per day.
+ * Uses 1 installs and 1 events pull per app per day. Returns how many reports failed.
+ */
+export async function runDailySync() {
+  const days = Math.min(90, Math.max(1, Number(process.env.APPSFLYER_SYNC_DAYS ?? 7)));
+  const start = new Date(); start.setUTCHours(0, 0, 0, 0);
+  const offers = await prisma.campaign.findMany({ where: { afAppId: { not: null } } });
+  let failed = 0;
+  for (const o of offers) {
+    // Skip offers already synced by the scheduler today (survives restarts).
+    if (await prisma.syncRun.count({ where: { campaignId: o.id, trigger: "schedule", startedAt: { gte: start } } })) continue;
+    const to = addDays(today(o.afTimezone), -1);
+    const res = await syncOffer(o.id, addDays(to, -(days - 1)), to, "schedule").catch((e): ReportResult[] => [{ report: "installs", ok: false, error: (e as Error).message }]);
+    failed += res.filter((r) => !r.ok).length;
+    console.log(`AppsFlyer sync ${o.name}:`, res.map((r) => (r.ok ? `${r.report} ${r.rows} rows` : `${r.report} failed: ${r.error}`)).join("; "));
+  }
+  return failed;
+}
+
+/**
+ * Runs the daily sync inside the server, once a day after APPSFLYER_SYNC_HOUR_UTC (default 1).
+ * On Cloud Run idle servers are paused, so APPSFLYER_SYNC=external turns this off and
+ * a scheduled job runs sync.ts instead.
  */
 export function startScheduler() {
+  const mode = process.env.APPSFLYER_SYNC;
   if (!tokenConfigured()) { console.log("AppsFlyer sync: no APPSFLYER_API_TOKEN, scheduler off"); return; }
-  if (process.env.APPSFLYER_SYNC === "off") { console.log("AppsFlyer sync: disabled by APPSFLYER_SYNC=off"); return; }
+  if (mode === "off" || mode === "external") { console.log(`AppsFlyer sync: not run by this server (APPSFLYER_SYNC=${mode})`); return; }
   const hour = Number(process.env.APPSFLYER_SYNC_HOUR_UTC ?? 1);
-  const days = Math.min(90, Math.max(1, Number(process.env.APPSFLYER_SYNC_DAYS ?? 7)));
   let running = false;
 
   const tick = async () => {
     if (running || new Date().getUTCHours() < hour) return;
     running = true;
-    try {
-      const start = new Date(); start.setUTCHours(0, 0, 0, 0);
-      const offers = await prisma.campaign.findMany({ where: { afAppId: { not: null } } });
-      for (const o of offers) {
-        // Skip offers already synced by the scheduler today (survives restarts).
-        if (await prisma.syncRun.count({ where: { campaignId: o.id, trigger: "schedule", startedAt: { gte: start } } })) continue;
-        const to = addDays(today(o.afTimezone), -1);
-        const res = await syncOffer(o.id, addDays(to, -(days - 1)), to, "schedule").catch((e): ReportResult[] => [{ report: "installs", ok: false, error: (e as Error).message }]);
-        console.log(`AppsFlyer sync ${o.name}:`, res.map((r) => (r.ok ? `${r.report} ${r.rows} rows` : `${r.report} failed: ${r.error}`)).join("; "));
-      }
-    } catch (e) {
-      console.error("AppsFlyer sync error:", (e as Error).message);
-    } finally { running = false; }
+    try { await runDailySync(); }
+    catch (e) { console.error("AppsFlyer sync error:", (e as Error).message); }
+    finally { running = false; }
   };
   setInterval(tick, 10 * 60_000);
   setTimeout(tick, 30_000);
-  console.log(`AppsFlyer sync: daily after ${hour}:00 UTC, last ${days} days`);
+  console.log(`AppsFlyer sync: daily after ${hour}:00 UTC`);
 }
